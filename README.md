@@ -61,6 +61,10 @@ node tools/mock_server.js
 
 `tools/mock_server.js`, istemciyi 1.8 - 26.1 arasındaki 29 protokolde taklit bir sunucuya bağlar. Paket tanımlarını [minecraft-data](https://github.com/PrismarineJS/minecraft-data)'dan okur.
 
+## Lisans
+
+Kod [MIT](LICENSE) lisanslıdır. Arayüz kütüphanesi Slint kendi lisansıyla gelir.
+
 ## Teşekkür
 
 [![Made with Slint](https://img.shields.io/badge/Made%20with-Slint-2379F4)](https://slint.dev)

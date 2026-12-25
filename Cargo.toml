@@ -3,6 +3,7 @@ name = "yukasu-afk"
 version = "0.1.0"
 edition = "2024"
 description = "Oyunu açmadan Minecraft sunucularında AFK kalmak için hafif masaüstü istemcisi"
+license = "MIT"
 publish = false
 
 [dependencies]
