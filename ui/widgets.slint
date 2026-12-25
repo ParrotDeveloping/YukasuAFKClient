@@ -1,0 +1,239 @@
+// Small widget set shared by all screens.
+
+export global Theme {
+    out property <color> bg: #0f131b;
+    out property <color> side: #141a25;
+    out property <color> card: #1c2433;
+    out property <color> hover: #243044;
+    out property <color> line: #2a364a;
+    out property <color> text: #e6e9ef;
+    out property <color> muted: #8c9ab2;
+    out property <color> accent: #4d9fff;
+    out property <color> on-accent: #06152b;
+    out property <color> ok: #62c37b;
+    out property <color> bad: #ec7069;
+    out property <length> radius: 8px;
+}
+
+export enum ButtonKind { primary, plain, danger, ghost }
+
+export component Btn inherits Rectangle {
+    in property <string> text;
+    in property <ButtonKind> kind: ButtonKind.plain;
+    in property <bool> enabled: true;
+    in property <length> font-size: 13px;
+    callback clicked;
+
+    property <color> base: kind == ButtonKind.primary ? Theme.accent : kind == ButtonKind.ghost ? transparent : Theme.card;
+    property <color> ink: kind == ButtonKind.primary ? Theme.on-accent : kind == ButtonKind.danger ? Theme.bad : kind == ButtonKind.ghost ? Theme.muted : Theme.text;
+
+    min-height: 34px;
+    vertical-stretch: 0;
+    min-width: label.preferred-width + 28px;
+    border-radius: Theme.radius;
+    border-width: fs.has-focus ? 2px : kind == ButtonKind.plain || kind == ButtonKind.danger ? 1px : 0px;
+    border-color: fs.has-focus ? (kind == ButtonKind.primary ? Theme.text : Theme.accent) : kind == ButtonKind.danger ? Theme.bad.with-alpha(0.45) : Theme.line;
+    background: !enabled ? Theme.card : touch.pressed ? base.darker(0.15) : touch.has-hover ? (kind == ButtonKind.primary ? base.brighter(0.12) : Theme.hover) : base;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { touch.clicked(); }
+
+    label := Text {
+        text: root.text;
+        color: root.enabled ? root.ink : Theme.muted;
+        font-size: root.font-size;
+        font-weight: root.kind == ButtonKind.primary ? 700 : 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    fs := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(e) => {
+            if (e.text == Key.Return || e.text == Key.Space) {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component Field inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder;
+    in property <bool> enabled: true;
+    callback accepted(string);
+    callback edited(string);
+    callback key-up;
+    callback key-down;
+    public function grab-focus() { input.focus(); }
+
+    min-height: 38px;
+    vertical-stretch: 0;
+    border-radius: Theme.radius;
+    background: Theme.bg;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent : Theme.line;
+    clip: true;
+
+    TouchArea {
+        mouse-cursor: MouseCursor.text;
+        clicked => { input.focus(); }
+    }
+    if input.text == "": Text {
+        x: 12px;
+        width: parent.width - 24px;
+        text: root.placeholder;
+        color: Theme.muted;
+        font-size: 13px;
+        overflow: elide;
+    }
+    Rectangle {
+        x: 12px;
+        width: parent.width - 24px;
+        height: input.preferred-height;
+        clip: true;
+        input := TextInput {
+            // Scrolls sideways so the caret stays visible in long messages.
+            x: min(0px, parent.width - self.width + max(0px, self.width - parent.width - max(0px, self.cursor-x - parent.width + 2px)));
+            width: max(parent.width, self.preferred-width + 2px);
+            property <length> cursor-x;
+            enabled: root.enabled;
+            single-line: true;
+            color: root.enabled ? Theme.text : Theme.muted;
+            font-size: 13px;
+            selection-background-color: Theme.accent;
+            selection-foreground-color: Theme.on-accent;
+            accessible-role: text-input;
+            accessible-label: root.placeholder;
+            accessible-value: self.text;
+            accessible-enabled: root.enabled;
+            accessible-action-set-value(value) => {
+                self.text = value;
+                root.edited(value);
+            }
+            cursor-position-changed(p) => { self.cursor-x = p.x; }
+            accepted => { root.accepted(self.text); }
+            edited => { root.edited(self.text); }
+            key-pressed(e) => {
+                if (e.text == Key.UpArrow) {
+                    root.key-up();
+                    return accept;
+                }
+                if (e.text == Key.DownArrow) {
+                    root.key-down();
+                    return accept;
+                }
+                reject
+            }
+        }
+    }
+}
+
+export component Toggle inherits Rectangle {
+    in property <string> text;
+    in property <string> hint;
+    in-out property <bool> checked;
+    callback toggled(bool);
+    function flip() {
+        root.checked = !root.checked;
+        root.toggled(root.checked);
+    }
+
+    min-height: 40px;
+    vertical-stretch: 0;
+    accessible-role: switch;
+    accessible-label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-action-default => { root.flip(); }
+
+    HorizontalLayout {
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Text { text: root.text; color: Theme.text; font-size: 13px; }
+            Text { text: root.hint; color: Theme.muted; font-size: 11px; wrap: word-wrap; }
+        }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 36px;
+                height: 20px;
+                border-radius: 10px;
+                background: root.checked ? Theme.accent : Theme.line;
+                border-width: fs.has-focus ? 2px : 0px;
+                border-color: Theme.text;
+                Rectangle {
+                    x: root.checked ? 19px : 3px;
+                    width: 14px;
+                    height: 14px;
+                    border-radius: 7px;
+                    background: root.checked ? Theme.on-accent : Theme.muted;
+                }
+            }
+        }
+    }
+    fs := FocusScope {
+        focus-on-click: false;
+        key-pressed(e) => {
+            if (e.text == Key.Space || e.text == Key.Return) {
+                root.flip();
+                return accept;
+            }
+            reject
+        }
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.flip(); }
+    }
+}
+
+export component Label inherits Text {
+    color: Theme.muted;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+export component Modal inherits Rectangle {
+    in property <string> title;
+    in property <length> panel-width: 420px;
+    callback dismissed;
+    background: #0a0c0fcc;
+
+    // Swallows clicks meant for the page behind.
+    TouchArea { }
+    FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                root.dismissed();
+                return accept;
+            }
+            reject
+        }
+        Rectangle {
+            width: root.panel-width;
+            height: body.preferred-height;
+            background: Theme.side;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: Theme.line;
+            body := VerticalLayout {
+                padding: 22px;
+                spacing: 14px;
+                Text { text: root.title; color: Theme.text; font-size: 17px; font-weight: 700; }
+                @children
+            }
+        }
+    }
+}

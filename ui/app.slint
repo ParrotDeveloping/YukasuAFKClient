@@ -1,0 +1,438 @@
+import { ListView, ComboBox, TextEdit, Palette } from "std-widgets.slint";
+import { Theme, Btn, ButtonKind, Field, Toggle, Label, Modal } from "widgets.slint";
+
+export struct AccountRow { name: string, microsoft: bool }
+export struct ChatLine { time: string, body: styled-text }
+export enum Status { idle, connecting, logging-in, online, waiting }
+export enum Dialog { none, add-account, microsoft, join-commands }
+
+export component AppWindow inherits Window {
+    title: "Yukasu AFK";
+    icon: @image-url("../assets/icon.png");
+    preferred-width: 1020px;
+    preferred-height: 680px;
+    min-width: 780px;
+    min-height: 560px;
+    background: Theme.bg;
+    default-font-family: "Segoe UI";
+    default-font-size: 13px;
+
+    in property <[AccountRow]> accounts;
+    in-out property <int> selected-account;
+    in-out property <string> server;
+    in property <[string]> recent;
+    in property <[string]> versions;
+    in-out property <int> version-index;
+    in-out property <bool> reconnect;
+    in-out property <bool> anti-afk;
+    in-out property <string> join-commands;
+    in property <int> join-count;
+
+    in property <Status> status;
+    in property <[ChatLine]> chat;
+    in property <int> chat-count;
+    in-out property <int> chat-serial;
+    in property <styled-text> overlay;
+    in property <bool> has-overlay;
+    in property <string> uptime;
+    in property <string> health;
+    in property <string> food;
+    in property <string> memory;
+
+    in-out property <Dialog> dialog;
+    in-out property <string> dialog-error;
+    in property <string> login-code;
+    in property <string> login-url;
+    in property <bool> code-copied;
+
+    callback connect;
+    callback disconnect;
+    callback send(string);
+    callback select-account(int);
+    callback remove-account(int);
+    callback add-offline(string);
+    callback start-microsoft;
+    callback cancel-microsoft;
+    callback open-login-page;
+    callback save-join-commands(string);
+    callback options-changed;
+    callback open-link(string);
+    callback to-tray;
+    callback history(int) -> string;
+
+    property <bool> active: status != Status.idle;
+    property <bool> online: status == Status.online;
+
+    init => { Palette.color-scheme = ColorScheme.dark; }
+
+    HorizontalLayout {
+        // ------------------------------------------------------------ sidebar
+        Rectangle {
+            width: 300px;
+            background: Theme.side;
+            VerticalLayout {
+                padding: 18px;
+                spacing: 10px;
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    padding-bottom: 6px;
+                    Image { source: @image-url("../assets/icon.png"); width: 28px; height: 28px; image-rendering: pixelated; }
+                    Text { text: "Yukasu AFK"; color: Theme.text; font-size: 17px; font-weight: 700; vertical-alignment: center; }
+                }
+
+                Label { text: "Hesap"; }
+                if accounts.length == 0: Text {
+                    text: "Henüz hesap yok. Microsoft hesabınla gir ya da offline bir isim ekle.";
+                    color: Theme.muted;
+                    wrap: word-wrap;
+                }
+                if accounts.length > 0: ListView {
+                    height: min(accounts.length, 3) * 46px;
+                    for account[i] in accounts: Rectangle {
+                        height: 46px;
+                        Rectangle {
+                            height: 42px;
+                            y: 0;
+                            border-radius: Theme.radius;
+                            background: i == selected-account ? Theme.card : pick.has-hover ? Theme.hover : transparent;
+                            border-width: i == selected-account ? 1px : 0px;
+                            border-color: Theme.accent.with-alpha(0.55);
+                            accessible-role: button;
+                            accessible-label: account.name;
+                            accessible-action-default => { pick.clicked(); }
+                            pick := TouchArea {
+                                enabled: !root.active;
+                                mouse-cursor: root.active ? default : pointer;
+                                clicked => { root.select-account(i); }
+                            }
+                            HorizontalLayout {
+                                padding-left: 9px;
+                                padding-right: 5px;
+                                spacing: 10px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 26px;
+                                        height: 26px;
+                                        border-radius: 5px;
+                                        background: account.microsoft ? #2563b8 : #45516a;
+                                        Text { text: account.microsoft ? "M" : "O"; color: white; font-weight: 700; }
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    horizontal-stretch: 1;
+                                    Text { text: account.name; color: Theme.text; font-weight: 600; overflow: elide; }
+                                    Text { text: account.microsoft ? "Microsoft" : "Offline"; color: Theme.muted; font-size: 11px; }
+                                }
+                                if !root.active: VerticalLayout {
+                                    alignment: center;
+                                    Btn { kind: ButtonKind.ghost; text: "Sil"; font-size: 11px; min-height: 28px; clicked => { root.remove-account(i); } }
+                                }
+                            }
+                        }
+                    }
+                }
+                Btn {
+                    text: "Hesap ekle";
+                    enabled: !root.active;
+                    clicked => {
+                        root.dialog-error = "";
+                        root.dialog = Dialog.add-account;
+                    }
+                }
+
+                Rectangle { height: 4px; }
+                Label { text: "Sunucu"; }
+                Field {
+                    text <=> root.server;
+                    placeholder: "play.sunucu.com veya ip:port";
+                    enabled: !root.active;
+                    accepted => { root.connect(); }
+                }
+                if recent.length > 0 && !root.active: VerticalLayout {
+                    for address[i] in recent: Rectangle {
+                        visible: i < 3;
+                        height: i < 3 ? 22px : 0px;
+                        border-radius: 5px;
+                        background: r.has-hover ? Theme.hover : transparent;
+                        Text { x: 12px; width: parent.width - 24px; text: address; color: r.has-hover ? Theme.text : Theme.muted; font-size: 12px; overflow: elide; }
+                        r := TouchArea { mouse-cursor: pointer; clicked => { root.server = address; } }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text { text: "Sürüm"; color: Theme.text; vertical-alignment: center; }
+                    ComboBox {
+                        horizontal-stretch: 1;
+                        enabled: !root.active;
+                        model: root.versions;
+                        current-index <=> root.version-index;
+                        selected => { root.options-changed(); }
+                    }
+                }
+
+                Rectangle { vertical-stretch: 1; min-height: 4px; }
+                Toggle {
+                    text: "Kopunca yeniden bağlan";
+                    hint: "Atılma ve sunucu yeniden başlatmada";
+                    checked <=> root.reconnect;
+                    toggled => { root.options-changed(); }
+                }
+                Toggle {
+                    text: "Hareketsiz kalma koruması";
+                    hint: "30 saniyede bir kol sallar, döner";
+                    checked <=> root.anti-afk;
+                    toggled => { root.options-changed(); }
+                }
+                HorizontalLayout {
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        spacing: 2px;
+                        Text { text: "Giriş komutları"; color: Theme.text; }
+                        Text { text: root.join-count == 0 ? "/login, /afk gibi" : root.join-count + " satır gönderilecek"; color: Theme.muted; font-size: 11px; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Btn { text: "Düzenle"; font-size: 12px; min-height: 30px; clicked => { root.dialog = Dialog.join-commands; } }
+                    }
+                }
+                Rectangle { height: 2px; }
+                Btn {
+                    min-height: 44px;
+                    font-size: 14px;
+                    kind: root.active ? ButtonKind.danger : ButtonKind.primary;
+                    text: root.active ? "Bağlantıyı kes" : "Bağlan";
+                    clicked => {
+                        if (root.active) { root.disconnect(); } else { root.connect(); }
+                    }
+                }
+            }
+        }
+
+        // --------------------------------------------------------------- chat
+        VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 18px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 3px;
+                    Text { text: root.active ? root.server : "Bağlı değil"; color: Theme.text; font-size: 17px; font-weight: 700; overflow: elide; }
+                    HorizontalLayout {
+                        spacing: 7px;
+                        alignment: start;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 8px;
+                                height: 8px;
+                                border-radius: 4px;
+                                background: root.online ? Theme.ok : root.active ? Theme.accent : Theme.muted;
+                            }
+                        }
+                        Text {
+                            color: Theme.muted;
+                            font-size: 12px;
+                            text: root.status == Status.online ? "Çevrimiçi" : root.status == Status.connecting ? "Bağlanıyor" : root.status == Status.logging-in ? "Giriş yapılıyor" : root.status == Status.waiting ? "Yeniden bağlanmayı bekliyor" : "Hazır";
+                        }
+                    }
+                }
+                for stat in [
+                    { name: "Süre", value: root.uptime, show: root.online },
+                    { name: "Can", value: root.health, show: root.online },
+                    { name: "Açlık", value: root.food, show: root.online },
+                    { name: "RAM", value: root.memory, show: true },
+                ]: VerticalLayout {
+                    visible: stat.show;
+                    alignment: center;
+                    spacing: 2px;
+                    Text { text: stat.name; color: Theme.muted; font-size: 11px; }
+                    Text { text: stat.value; color: Theme.text; font-weight: 600; }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Btn { text: "Tepsiye küçült"; font-size: 12px; min-height: 32px; clicked => { root.to-tray(); } }
+                }
+            }
+
+            if root.has-overlay && root.online: Rectangle {
+                height: strip.preferred-height + 14px;
+                background: Theme.side;
+                border-radius: Theme.radius;
+                strip := StyledText {
+                    x: 14px;
+                    width: parent.width - 28px;
+                    text: root.overlay;
+                    horizontal-alignment: center;
+                    default-font-size: 13px;
+                    max-lines: 2;
+                }
+            }
+
+            Rectangle {
+                vertical-stretch: 1;
+                background: Theme.side;
+                border-radius: 10px;
+                clip: true;
+                if root.chat-count == 0: VerticalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    Text { text: "Sohbet burada görünecek"; color: Theme.text; font-size: 15px; font-weight: 600; horizontal-alignment: center; }
+                    Text { text: "Soldan hesabını seç, sunucu adresini yaz ve Bağlan'a bas."; color: Theme.muted; horizontal-alignment: center; }
+                }
+                list := ListView {
+                    property <bool> follow: true;
+                    property <int> serial: root.chat-serial;
+                    x: 6px;
+                    y: 8px;
+                    width: parent.width - 8px;
+                    height: parent.height - 16px;
+                    changed serial => {
+                        if (self.follow && root.chat-count > 0) { self.ensure-row-visible(root.chat-count - 1, ScrollBehavior.instant); }
+                    }
+                    changed height => {
+                        if (self.follow && root.chat-count > 0) { self.ensure-row-visible(root.chat-count - 1, ScrollBehavior.instant); }
+                    }
+                    scrolled => { self.follow = self.content-y <= self.visible-height - self.content-height + 30px; }
+                    for line in root.chat: HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 16px;
+                        padding-top: 2px;
+                        padding-bottom: 2px;
+                        spacing: 10px;
+                        Text { text: line.time; width: 38px; color: Theme.muted; font-size: 11px; vertical-alignment: top; }
+                        StyledText {
+                            horizontal-stretch: 1;
+                            text: line.body;
+                            default-color: Theme.text;
+                            default-font-size: 13px;
+                            link-color: Theme.accent;
+                            selectable: true;
+                            selection-background-color: Theme.accent;
+                            selection-foreground-color: Theme.on-accent;
+                            link-clicked(url) => { root.open-link(url); }
+                        }
+                    }
+                }
+                if !list.follow && root.chat-count > 0: Btn {
+                    text: "En alta in";
+                    x: (parent.width - self.width) / 2;
+                    y: parent.height - self.height - 12px;
+                    width: self.min-width;
+                    height: 32px;
+                    clicked => {
+                        list.follow = true;
+                        list.ensure-row-visible(root.chat-count - 1, ScrollBehavior.instant);
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 10px;
+                message := Field {
+                    horizontal-stretch: 1;
+                    min-height: 42px;
+                    enabled: root.online;
+                    placeholder: root.online ? "Mesaj ya da /komut yaz" : "Mesaj yazmak için bir sunucuya bağlan";
+                    accepted(text) => {
+                        root.send(text);
+                        self.text = "";
+                    }
+                    key-up => { self.text = root.history(-1); }
+                    key-down => { self.text = root.history(1); }
+                }
+                Btn {
+                    min-height: 42px;
+                    kind: root.online ? ButtonKind.primary : ButtonKind.plain;
+                    enabled: root.online;
+                    text: "Gönder";
+                    clicked => {
+                        root.send(message.text);
+                        message.text = "";
+                        message.grab-focus();
+                    }
+                }
+            }
+        }
+    }
+
+    // --------------------------------------------------------------- dialogs
+    if root.dialog == Dialog.add-account: Modal {
+        title: "Hesap ekle";
+        dismissed => { root.dialog = Dialog.none; }
+        Text { text: "Orijinal (premium) hesabın varsa Microsoft ile gir. Parolanı bu uygulamaya değil, tarayıcıda Microsoft'un sayfasına yazarsın."; color: Theme.muted; wrap: word-wrap; }
+        Btn { kind: ButtonKind.primary; min-height: 40px; text: "Microsoft ile giriş yap"; clicked => { root.start-microsoft(); } }
+        Rectangle { height: 1px; background: Theme.line; }
+        Label { text: "Offline isim (sadece crack'e izin veren sunucular)"; }
+        HorizontalLayout {
+            spacing: 10px;
+            name := Field {
+                horizontal-stretch: 1;
+                placeholder: "Oyuncu adı";
+                accepted(text) => { root.add-offline(text); }
+            }
+            Btn { text: "Ekle"; min-height: 38px; clicked => { root.add-offline(name.text); } }
+        }
+        if root.dialog-error != "": Text { text: root.dialog-error; color: Theme.bad; wrap: word-wrap; }
+        HorizontalLayout { alignment: end; Btn { kind: ButtonKind.ghost; text: "Vazgeç"; clicked => { root.dialog = Dialog.none; } } }
+    }
+    if root.dialog == Dialog.microsoft: Modal {
+        title: "Microsoft ile giriş";
+        dismissed => { root.cancel-microsoft(); }
+        if root.login-code == "" && root.dialog-error == "": Text { text: "Microsoft'tan giriş kodu alınıyor"; color: Theme.muted; }
+        if root.login-code != "": VerticalLayout {
+            spacing: 14px;
+            Text { text: "Açılan sayfaya bu kodu yaz ve hesabınla giriş yap. Bitince bu pencere kendiliğinden kapanır."; color: Theme.muted; wrap: word-wrap; }
+            Rectangle {
+                height: 64px;
+                background: Theme.bg;
+                border-radius: Theme.radius;
+                Text { text: root.login-code; color: Theme.accent; font-size: 28px; font-weight: 700; letter-spacing: 4px; }
+            }
+            Btn { kind: ButtonKind.primary; min-height: 40px; text: root.code-copied ? "Kod kopyalandı, sayfayı tekrar aç" : "Kodu kopyala ve sayfayı aç"; clicked => { root.open-login-page(); } }
+            Text { text: root.login-url; color: Theme.muted; font-size: 11px; horizontal-alignment: center; }
+        }
+        if root.dialog-error != "": Text { text: root.dialog-error; color: Theme.bad; wrap: word-wrap; }
+        HorizontalLayout { alignment: end; Btn { kind: ButtonKind.ghost; text: "Vazgeç"; clicked => { root.cancel-microsoft(); } } }
+    }
+    if root.dialog == Dialog.join-commands: Modal {
+        title: "Giriş komutları";
+        panel-width: 460px;
+        dismissed => { root.dialog = Dialog.none; }
+        Text { text: "Sunucuya her girişte sırayla gönderilir, her satır ayrı bir mesajdır. Bu bilgisayarda şifreli saklanır."; color: Theme.muted; wrap: word-wrap; }
+        commands := TextEdit { height: 130px; text: root.join-commands; font-size: 13px; }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            Btn { kind: ButtonKind.ghost; text: "Vazgeç"; clicked => { root.dialog = Dialog.none; } }
+            Btn {
+                kind: ButtonKind.primary;
+                text: "Kaydet";
+                clicked => {
+                    root.save-join-commands(commands.text);
+                    root.dialog = Dialog.none;
+                }
+            }
+        }
+    }
+}
+
+export component Tray inherits SystemTrayIcon {
+    icon: @image-url("../assets/icon.png");
+    in property <string> status: "Yukasu AFK";
+    tooltip: root.status;
+    visible: false;
+    callback open;
+    callback quit;
+    clicked => { root.open(); }
+    Menu {
+        MenuItem { title: "Göster"; activated => { root.open(); } }
+        MenuSeparator { }
+        MenuItem { title: "Çıkış"; activated => { root.quit(); } }
+    }
+}
