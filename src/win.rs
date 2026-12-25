@@ -1,7 +1,12 @@
 //! The few Windows calls the app needs.
 
+use std::io;
+use std::net::TcpStream;
+use std::os::windows::io::AsRawSocket;
 use std::ptr;
+use std::time::Duration;
 use windows_sys::Win32::Foundation::{GlobalFree, LocalFree, SYSTEMTIME};
+use windows_sys::Win32::Networking::WinSock::{POLLRDNORM, WSAPOLLFD, WSAPoll};
 use windows_sys::Win32::Security::Cryptography::{
     CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
 };
@@ -110,4 +115,15 @@ pub fn local_time() -> String {
     // SAFETY: Windows fills the struct we own.
     unsafe { GetLocalTime(&mut t) };
     format!("{:02}:{:02}", t.wHour, t.wMinute)
+}
+
+/// Waits until a socket has something to read (data, an error or the end of the connection).
+pub fn wait_readable(stream: &TcpStream, timeout: Duration) -> io::Result<bool> {
+    let mut poll = WSAPOLLFD { fd: stream.as_raw_socket() as _, events: POLLRDNORM, revents: 0 };
+    // SAFETY: one entry, which lives through the call, for a socket that `stream` keeps open.
+    match unsafe { WSAPoll(&mut poll, 1, timeout.as_millis().clamp(1, 60_000) as i32) } {
+        0 => Ok(false),
+        n if n > 0 => Ok(true),
+        _ => Err(io::Error::last_os_error()),
+    }
 }

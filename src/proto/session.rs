@@ -3,6 +3,9 @@
 
 use super::buf::{Reader, Res, Writer};
 use super::conn::Conn;
+use super::data::Data;
+use super::game::{Action, Game, InventoryView, Status, Task};
+use super::physics::Input;
 use super::sign::{self, ChatKey};
 use super::status::{connect_error, handshake, ping};
 use super::text::{Style, Text};
@@ -12,12 +15,17 @@ use crate::auth::{self, Http, Tokens};
 use crate::dns;
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
+use std::rc::Rc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const BRAND: &str = "yukasu-afk";
-/// How long the socket read may block; also the worst-case delay for sending a chat message.
-const TICK: Duration = Duration::from_millis(100);
+/// The game advances in steps of this length, and the server expects the same from us.
+const TICK: Duration = Duration::from_millis(50);
+/// After a longer stall (the computer slept) missed ticks are not caught up.
+const MAX_LAG: Duration = Duration::from_millis(500);
+/// Ticks between two updates of the control panel.
+const PANEL_TICKS: u32 = 4;
 const SILENCE_LIMIT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug)]
@@ -51,6 +59,23 @@ pub struct Options {
     pub anti_afk: bool,
     /// Sent one by one after joining (`/login ...`, `/afk`).
     pub join_commands: Vec<String>,
+    /// Repeated for as long as the player is in the world.
+    pub tasks: Vec<Task>,
+    /// The control panel is visible and wants `Status` and `Inventory` events.
+    pub watch: bool,
+}
+
+impl Options {
+    /// Keeps the settings among the commands, so they also hold for the next connection.
+    fn remember(&mut self, command: &Command) {
+        match command {
+            Command::AntiAfk(on) => self.anti_afk = *on,
+            Command::Reconnect(on) => self.reconnect = *on,
+            Command::Tasks(tasks) => self.tasks = tasks.clone(),
+            Command::Watch(on) => self.watch = *on,
+            _ => {}
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -58,6 +83,17 @@ pub enum Command {
     Chat(String),
     AntiAfk(bool),
     Reconnect(bool),
+    Tasks(Vec<Task>),
+    Watch(bool),
+    /// Keys held down from now on.
+    Walk(Input),
+    /// Degrees to the right and down.
+    Turn(f32, f32),
+    /// Slot in the inventory window, and whether the whole stack goes.
+    Throw(usize, bool),
+    /// Hotbar position to take in hand, 0-8.
+    Select(usize),
+    Act(Action),
     Stop,
 }
 
@@ -80,6 +116,10 @@ pub enum Event {
     Info(String),
     Error(String),
     Health { health: f32, food: i32 },
+    Status(Box<Status>),
+    Inventory(InventoryView),
+    /// The server verifies accounts, but the chosen one is offline.
+    PremiumRequired,
     /// Refreshed sign-in tokens that should be saved.
     Tokens { uuid: u128, name: String, tokens: Tokens },
 }
@@ -168,8 +208,7 @@ fn wait(commands: &Receiver<Command>, opts: &mut Options, time: Duration) -> boo
         match commands.recv_timeout(until.saturating_duration_since(Instant::now())) {
             Ok(Command::Stop) | Err(RecvTimeoutError::Disconnected) => return false,
             Ok(Command::Reconnect(false)) => return false,
-            Ok(Command::Reconnect(true)) | Ok(Command::Chat(_)) => {}
-            Ok(Command::AntiAfk(on)) => opts.anti_afk = on,
+            Ok(command) => opts.remember(&command),
             Err(RecvTimeoutError::Timeout) => return true,
         }
     }
@@ -200,17 +239,17 @@ struct Link {
     /// Set once the server verified the account; only then may chat be signed.
     signed_chat: bool,
     joined: bool,
-    loaded_sent: bool,
-    spawned: bool,
-    pos: [f64; 3],
-    rot: [f32; 2],
+    game: Game,
+    /// Which packets of the play phase are worth unpacking.
+    wanted: Box<[bool]>,
+    ticks: u32,
     chat_types: Vec<ChatType>,
     /// Signed messages received since the last acknowledgement.
     unacked: i32,
     last_signature: Vec<u8>,
     outbox: VecDeque<(Instant, String)>,
-    last_position: Instant,
-    last_wiggle: Instant,
+    /// The last few signs the server showed us, by position.
+    signs: VecDeque<(i64, Value)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -244,6 +283,10 @@ impl<F: Fn(Event)> Session<'_, F> {
         let (host, port) = dns::resolve(&host, port);
         let conn = Conn::open(&host, port)?;
         self.poll_stop()?;
+        let data = Data::load(version.protocol).ok_or_else(|| End::Fatal("Sürüm verisi açılamadı".into()))?;
+        let mut game = Game::new(version, Rc::new(data));
+        game.anti_afk = self.opts.anti_afk;
+        game.set_tasks(&self.opts.tasks);
 
         (self.emit)(Event::State(State::LoggingIn));
         let mut link = Link {
@@ -253,16 +296,14 @@ impl<F: Fn(Event)> Session<'_, F> {
             uuid: account.uuid(),
             signed_chat: false,
             joined: false,
-            loaded_sent: false,
-            spawned: false,
-            pos: [0.0; 3],
-            rot: [0.0; 2],
+            game,
+            wanted: (0..256).map(|id| wanted(version, id)).collect(),
+            ticks: 0,
             chat_types: Vec::new(),
             unacked: 0,
             last_signature: Vec::new(),
             outbox: VecDeque::new(),
-            last_position: Instant::now(),
-            last_wiggle: Instant::now(),
+            signs: VecDeque::new(),
         };
         let next = if transferred { 3 } else { 2 };
         link.conn.send(&handshake(version.protocol, &host, port, next))?;
@@ -276,10 +317,12 @@ impl<F: Fn(Event)> Session<'_, F> {
         link.conn.send(&hello)?;
 
         let mut last_data = Instant::now();
+        let mut next_tick = Instant::now() + TICK;
         loop {
             while let Some((id, body)) = {
-                let (phase, v) = (link.phase, link.v);
-                link.conn.next(|id| wanted(phase, v, id))?
+                let playing = link.phase == Phase::Play;
+                let wanted = &link.wanted;
+                link.conn.next(|id| !playing || wanted.get(id as usize).is_some_and(|w| *w))?
             } {
                 let mut r = Reader::new(&body);
                 match link.phase {
@@ -287,13 +330,20 @@ impl<F: Fn(Event)> Session<'_, F> {
                     Phase::Config => self.config_packet(&mut link, id, &mut r)?,
                     Phase::Play => self.play_packet(&mut link, id, &mut r)?,
                 }
+                link.flush()?;
             }
-            if link.conn.fill(TICK)? {
+            let pause = next_tick.saturating_duration_since(Instant::now()).max(Duration::from_millis(1));
+            if link.conn.fill(pause)? {
                 last_data = Instant::now();
             } else if last_data.elapsed() > SILENCE_LIMIT {
                 return Err(End::Lost("Sunucudan 30 saniyedir veri gelmiyor (zaman aşımı)".into()));
             }
             self.user_commands(&mut link)?;
+            let now = Instant::now();
+            if now < next_tick {
+                continue;
+            }
+            next_tick = if now - next_tick > MAX_LAG { now + TICK } else { next_tick + TICK };
             if link.phase == Phase::Play && link.joined {
                 self.tick(&mut link, account)?;
             }
@@ -333,9 +383,7 @@ impl<F: Fn(Event)> Session<'_, F> {
         loop {
             match self.commands.try_recv() {
                 Ok(Command::Stop) | Err(TryRecvError::Disconnected) => return Err(End::Stopped),
-                Ok(Command::AntiAfk(on)) => self.opts.anti_afk = on,
-                Ok(Command::Reconnect(on)) => self.opts.reconnect = on,
-                Ok(Command::Chat(_)) => {}
+                Ok(command) => self.opts.remember(&command),
                 Err(TryRecvError::Empty) => return Ok(()),
             }
         }
@@ -343,12 +391,26 @@ impl<F: Fn(Event)> Session<'_, F> {
 
     fn user_commands(&mut self, link: &mut Link) -> Step {
         loop {
-            match self.commands.try_recv() {
-                Ok(Command::Chat(text)) => link.outbox.push_back((Instant::now(), text)),
-                Ok(Command::AntiAfk(on)) => self.opts.anti_afk = on,
-                Ok(Command::Reconnect(on)) => self.opts.reconnect = on,
+            let command = match self.commands.try_recv() {
                 Ok(Command::Stop) | Err(TryRecvError::Disconnected) => return Err(End::Stopped),
-                Err(TryRecvError::Empty) => return Ok(()),
+                Ok(command) => command,
+                Err(TryRecvError::Empty) => return link.flush(),
+            };
+            self.opts.remember(&command);
+            let game = &mut link.game;
+            match command {
+                Command::Chat(text) => link.outbox.push_back((Instant::now(), text)),
+                Command::AntiAfk(on) => game.anti_afk = on,
+                Command::Tasks(tasks) => game.set_tasks(&tasks),
+                // The panel starts empty and wants everything once.
+                Command::Watch(_) => game.inventory.dirty = true,
+                Command::Walk(input) => game.walk(input),
+                Command::Turn(yaw, pitch) => game.turn(yaw, pitch),
+                _ if link.phase != Phase::Play => {}
+                Command::Throw(slot, all) => game.throw(slot, all),
+                Command::Select(slot) => game.select(slot),
+                Command::Act(action) => game.act(&action),
+                Command::Reconnect(_) | Command::Stop => {}
             }
         }
     }
@@ -393,9 +455,11 @@ impl<F: Fn(Event)> Session<'_, F> {
         let secret: [u8; 16] = sign::random();
         if authenticate {
             let Account::Microsoft { uuid, tokens, .. } = account else {
-                return Err(End::Fatal(
-                    "Bu sunucu orijinal (premium) hesap istiyor. Microsoft hesabıyla gir".into(),
-                ));
+                (self.emit)(Event::PremiumRequired);
+                return Err(End::Fatal(format!(
+                    "Sunucu {} için premium doğrulama istiyor, ama bu hesap offline eklenmiş",
+                    account.name()
+                )));
             };
             let hash = sign::server_hash(server_id, &secret, public_key);
             self.http.join_server(&tokens.access, *uuid, &hash).map_err(End::Lost)?;
@@ -532,11 +596,12 @@ impl<F: Fn(Event)> Session<'_, F> {
                 self.show(Text::from_json(r.string()?), true);
             }
         } else if id == i.position {
-            link.teleported(r)?;
+            link.game.teleported(r)?;
         } else if id == i.health {
             let health = r.f32()?;
             let food = r.varint()?;
             (self.emit)(Event::Health { health, food });
+            link.game.health(health);
             if health <= 0.0 {
                 self.info("Öldün, yeniden doğuluyor");
                 let mut w = Writer::packet(o.client_command);
@@ -557,22 +622,33 @@ impl<F: Fn(Event)> Session<'_, F> {
                 link.conn.send(&w)?;
             }
         } else if id == i.chunk_batch_finished {
-            // The slowest rate vanilla accepts without starving: we throw chunks away anyway.
+            // Chunks per tick; the few in view arrive within a second or two.
             let mut w = Writer::packet(o.chunk_batch_received);
-            w.f32(1.0);
+            w.f32(4.0);
             link.conn.send(&w)?;
         } else if id == i.resource_pack {
             self.accept_pack(link, o.resource_pack, r)?;
+        } else if id == i.block_entity {
+            link.remember_sign(r)?;
+        } else if id == i.open_sign {
+            link.answer_sign(r)?;
         } else if id == i.start_config {
             link.conn.send(&Writer::packet(o.config_ack))?;
             link.phase = Phase::Config;
-            link.loaded_sent = false;
+            link.game.leave_ready();
         } else if id == i.cookie_request {
             self.answer_cookie(link, o.cookie_response, r)?;
         } else if id == i.store_cookie {
             self.store_cookie(r)?;
         } else if id == i.transfer {
             return Err(End::Transfer(r.string()?.to_owned(), port(r)?));
+        } else {
+            let was_blind = link.game.is_blind();
+            // A mistake in one of these costs a detail of the panel, not the connection.
+            let _ = link.game.packet(id, r);
+            if link.game.is_blind() && !was_blind {
+                self.info("Sunucunun haritası okunamadı: yürüme ve savrulma kapalı, karakter olduğu yerde duracak");
+            }
         }
         Ok(())
     }
@@ -587,13 +663,9 @@ impl<F: Fn(Event)> Session<'_, F> {
 
     fn joined(&mut self, link: &mut Link, r: &mut Reader) -> Step {
         let v = link.v;
+        let registries = link.game.login(r)?;
         if (761..764).contains(&v.protocol) {
-            // Entity id, hardcore, game mode, previous game mode, then the world list.
-            r.bytes(7)?;
-            for _ in 0..r.len()? {
-                r.string()?;
-            }
-            link.chat_types = chat_types_from_codec(&nbt::read_named(r)?);
+            link.chat_types = chat_types_from_codec(&registries);
         }
         if v.protocol < 764 {
             link.send_settings(v.play_out.settings)?;
@@ -665,24 +737,18 @@ impl<F: Fn(Event)> Session<'_, F> {
             let (_, text) = link.outbox.remove(due).unwrap();
             self.say(link, account, &text)?;
         }
-        if !link.spawned {
-            return Ok(());
+        link.game.tick();
+        for text in std::mem::take(&mut link.game.say) {
+            link.outbox.push_back((now, text));
         }
-        if self.opts.anti_afk && now - link.last_wiggle > Duration::from_secs(30) {
-            link.last_wiggle = now;
-            link.rot[0] = (link.rot[0] + 15.0) % 360.0;
-            let mut w = Writer::packet(link.v.play_out.swing);
-            // 26.3 replaced the swing packet with a bodyless one; 1.8 has no hand field.
-            if (110..777).contains(&link.v.protocol) {
-                w.varint(0);
+        link.ticks += 1;
+        if self.opts.watch && link.ticks % PANEL_TICKS == 0 {
+            (self.emit)(Event::Status(Box::new(link.game.status())));
+            if link.game.inventory.dirty {
+                (self.emit)(Event::Inventory(link.game.inventory_view()));
             }
-            link.conn.send(&w)?;
-            link.send_position()?;
-        } else if now - link.last_position > Duration::from_secs(1) {
-            // A resting vanilla client repeats its position once per second too.
-            link.send_position()?;
         }
-        Ok(())
+        link.flush()
     }
 
     fn say(&mut self, link: &mut Link, account: &Account, text: &str) -> Step {
@@ -743,6 +809,14 @@ impl<F: Fn(Event)> Session<'_, F> {
 }
 
 impl Link {
+    /// Sends what the game logic collected.
+    fn flush(&mut self) -> Step {
+        for w in std::mem::take(&mut self.game.out) {
+            self.conn.send(&w)?;
+        }
+        Ok(())
+    }
+
     fn echo(&mut self, packet: i32, body: &[u8]) -> Step {
         let mut w = Writer::packet(packet);
         w.raw(body);
@@ -786,66 +860,67 @@ impl Link {
         }
     }
 
-    fn teleported(&mut self, r: &mut Reader) -> Step {
-        let p = self.v.protocol;
-        let mut teleport = 0;
-        if p >= 768 {
-            teleport = r.varint()?;
+    fn remember_sign(&mut self, r: &mut Reader) -> Step {
+        let pos = r.i64()?;
+        r.varint()?;
+        let data = if self.v.protocol >= 764 { nbt::read_unnamed(r)? } else { nbt::read_named(r)? };
+        if data["front_text"].is_object() || data["back_text"].is_object() {
+            if self.signs.len() == 8 {
+                self.signs.pop_front();
+            }
+            self.signs.push_back((pos, data));
         }
-        let pos = [r.f64()?, r.f64()?, r.f64()?];
-        if p >= 768 {
-            r.bytes(24)?;
-        }
-        let rot = [r.f32()?, r.f32()?];
-        let flags = if p >= 768 { r.i32()? } else { r.u8()? as i32 };
-        if (107..768).contains(&p) {
-            teleport = r.varint()?;
-        }
-        for (n, value) in pos.into_iter().enumerate() {
-            self.pos[n] = if flags & (1 << n) != 0 { self.pos[n] + value } else { value };
-        }
-        for (n, value) in rot.into_iter().enumerate() {
-            self.rot[n] = if flags & (8 << n) != 0 { self.rot[n] + value } else { value };
-        }
-        self.rot[1] = self.rot[1].clamp(-90.0, 90.0);
-        if self.v.play_out.teleport_confirm >= 0 {
-            let mut w = Writer::packet(self.v.play_out.teleport_confirm);
-            w.varint(teleport);
-            self.conn.send(&w)?;
-        }
-        self.send_position()?;
-        if self.v.play_out.player_loaded >= 0 && !self.loaded_sent {
-            self.loaded_sent = true;
-            self.conn.send(&Writer::packet(self.v.play_out.player_loaded))?;
-        }
-        self.spawned = true;
         Ok(())
     }
 
-    fn send_position(&mut self) -> Step {
-        self.last_position = Instant::now();
-        let mut w = Writer::packet(self.v.play_out.position_look);
-        for value in self.pos {
-            w.f64(value);
+    /// The server opened a sign editor. The game answers with the sign's text when the editor
+    /// closes; we have no editor, so we return the text right away. Key names and unknown
+    /// translations stay as they are: this client has no key bindings and must not invent any.
+    fn answer_sign(&mut self, r: &mut Reader) -> Step {
+        let pos = r.i64()?;
+        let front = r.bool()?;
+        let sign = self.signs.iter().rev().find(|(at, _)| *at == pos).map_or(&Value::Null, |(_, sign)| sign);
+        let lines = sign_lines(&sign[if front { "front_text" } else { "back_text" }]["messages"], self.v.protocol);
+        let mut w = Writer::packet(self.v.play_out.sign_update);
+        w.i64(pos);
+        // 26.3 moved the side behind the text.
+        if self.v.protocol < 777 {
+            w.bool(front);
         }
-        // The last byte is "on ground", a flag byte with the same meaning for bit 0 since 1.21.2.
-        w.f32(self.rot[0]).f32(self.rot[1]).u8(1);
+        for line in &lines {
+            w.string(line);
+        }
+        if self.v.protocol >= 777 {
+            w.bool(front);
+        }
         Ok(self.conn.send(&w)?)
     }
 
     fn read_registry(&mut self, r: &mut Reader) -> Step {
         if self.v.protocol < 766 {
-            self.chat_types = chat_types_from_codec(&nbt::read_unnamed(r)?);
+            let registries = nbt::read_unnamed(r)?;
+            self.chat_types = chat_types_from_codec(&registries);
+            self.game.add_dimensions(&registries);
             return Ok(());
         }
-        if r.string()? != "minecraft:chat_type" {
-            return Ok(());
+        let chat = match r.string()? {
+            "minecraft:chat_type" => true,
+            "minecraft:dimension_type" => false,
+            _ => return Ok(()),
+        };
+        if chat {
+            self.chat_types.clear();
+        } else {
+            self.game.clear_dimensions();
         }
-        self.chat_types.clear();
         for _ in 0..r.len()? {
             let name = r.string()?.to_owned();
             let data = if r.bool()? { nbt::read_unnamed(r)? } else { Value::Null };
-            self.chat_types.push(chat_type(&name, &data));
+            if chat {
+                self.chat_types.push(chat_type(&name, &data));
+            } else {
+                self.game.add_dimension(&name, &data);
+            }
         }
         Ok(())
     }
@@ -881,6 +956,17 @@ impl Link {
         }
         Ok(out)
     }
+}
+
+/// The four lines of a sign as plain text. Up to 1.21.4 each line is JSON inside a string.
+fn sign_lines(messages: &Value, protocol: i32) -> [String; 4] {
+    std::array::from_fn(|n| {
+        let text = match &messages[n] {
+            Value::String(json) if protocol < 770 => Text::from_json(json),
+            line => Text::from_component(line),
+        };
+        text.plain().chars().take(384).collect()
+    })
 }
 
 enum Part {
@@ -949,20 +1035,16 @@ fn read_inline_chat_type(r: &mut Reader) -> Res<ChatType> {
     Ok(chat)
 }
 
-fn wanted(phase: Phase, v: &Version, id: i32) -> bool {
-    match phase {
-        Phase::Login | Phase::Config => true,
-        Phase::Play => {
-            let i = &v.play_in;
-            [
-                i.login, i.keep_alive, i.disconnect, i.legacy_chat, i.system_chat, i.player_chat,
-                i.disguised_chat, i.position, i.resource_pack, i.health, i.ping, i.transaction,
-                i.start_config, i.transfer, i.cookie_request, i.store_cookie, i.chunk_batch_finished,
-                i.legacy_title, i.action_bar, i.title, i.subtitle,
-            ]
-            .contains(&id)
-        }
-    }
+/// Unwanted packets are dropped after unpacking only their first bytes.
+fn wanted(v: &Version, id: i32) -> bool {
+    let i = &v.play_in;
+    [
+        i.login, i.keep_alive, i.disconnect, i.legacy_chat, i.system_chat, i.player_chat, i.disguised_chat, i.position,
+        i.resource_pack, i.health, i.ping, i.transaction, i.start_config, i.transfer, i.cookie_request, i.store_cookie,
+        i.chunk_batch_finished, i.legacy_title, i.action_bar, i.title, i.subtitle, i.block_entity, i.open_sign,
+    ]
+    .contains(&id)
+        || Game::wants(v, id)
 }
 
 fn port(r: &mut Reader) -> Res<u16> {
@@ -1034,6 +1116,14 @@ mod tests {
             })
             .collect();
         assert_eq!(shape, ["<", "#0", "> ", "#1", ""]);
+    }
+
+    #[test]
+    fn sign_text_is_returned_without_inventing_key_bindings() {
+        let lines = json!([{"keybind": "key.jump"}, {"translate": "a.b", "fallback": "yok"}, {"translate": "a.b"}, ""]);
+        assert_eq!(sign_lines(&lines, 777), ["key.jump", "yok", "a.b", ""]);
+        assert_eq!(sign_lines(&json!(["{\"text\":\"selam\"}"]), 765), ["selam", "", "", ""]);
+        assert_eq!(sign_lines(&Value::Null, 777), ["", "", "", ""]);
     }
 
     #[test]

@@ -85,6 +85,41 @@ impl<'a> Reader<'a> {
         Err(Short)
     }
 
+    pub fn varlong(&mut self) -> Res<i64> {
+        let mut value = 0u64;
+        for shift in (0..70).step_by(7) {
+            let byte = self.u8()?;
+            value |= ((byte & 0x7f) as u64) << shift;
+            if byte & 0x80 == 0 {
+                return Ok(value as i64);
+            }
+        }
+        Err(Short)
+    }
+
+    pub fn f64s<const N: usize>(&mut self) -> Res<[f64; N]> {
+        let mut out = [0.0; N];
+        for v in &mut out {
+            *v = self.f64()?;
+        }
+        Ok(out)
+    }
+
+    /// A velocity in the packed form used since 1.21.9: three 15-bit fractions and a shared scale.
+    pub fn packed_velocity(&mut self) -> Res<[f64; 3]> {
+        let first = self.u8()? as u64;
+        if first == 0 {
+            return Ok([0.0; 3]);
+        }
+        let second = self.u8()? as u64;
+        let bits = (self.i32()? as u32 as u64) << 16 | second << 8 | first;
+        let mut scale = first & 3;
+        if first & 4 != 0 {
+            scale |= (self.varint()? as u32 as u64) << 2;
+        }
+        Ok([3, 18, 33].map(|at| ((bits >> at & 32767).min(32766) as f64 * 2.0 / 32766.0 - 1.0) * scale as f64))
+    }
+
     /// A varint used as a length; negative values are rejected.
     pub fn len(&mut self) -> Res<usize> {
         usize::try_from(self.varint()?).map_err(|_| Short)
@@ -145,6 +180,24 @@ macro_rules! put {
     };
 }
 put!(u16: u16, i16: i16, i32: i32, i64: i64, f32: f32, f64: f64, uuid: u128);
+
+impl Writer {
+    /// The other direction of `Reader::packed_velocity`.
+    pub fn packed_vec(&mut self, v: [f64; 3]) -> &mut Self {
+        let max = v.iter().fold(0.0f64, |m, c| m.max(c.abs()));
+        if max < 3.051944088384301e-5 {
+            return self.u8(0);
+        }
+        let scale = max.ceil() as u64;
+        let more = scale > 3;
+        let mut bits = if more { scale & 3 | 4 } else { scale };
+        for (c, at) in v.iter().zip([3, 18, 33]) {
+            bits |= ((c / scale as f64 * 0.5 + 0.5) * 32766.0).round() as u64 * (1 << at);
+        }
+        self.u8(bits as u8).u8((bits >> 8) as u8).i32((bits >> 16) as u32 as i32);
+        if more { self.varint((scale >> 2) as i32) } else { self }
+    }
+}
 
 pub fn push_varint(out: &mut Vec<u8>, v: i32) {
     let mut v = v as u32;

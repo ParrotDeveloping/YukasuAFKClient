@@ -43,20 +43,18 @@ pub struct DeviceCode {
     expires: u64,
 }
 
+/// For HTTPS with the certificates Windows trusts. A request may take up to `limit`.
+pub(crate) fn agent(limit: Duration) -> Agent {
+    let tls = TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build();
+    let config = Agent::config_builder().tls_config(tls).http_status_as_error(false).timeout_global(Some(limit));
+    config.build().into()
+}
+
 pub struct Http(Agent);
 
 impl Http {
     pub fn new() -> Self {
-        let tls = TlsConfig::builder()
-            .provider(TlsProvider::NativeTls)
-            .root_certs(RootCerts::PlatformVerifier)
-            .build();
-        let config = Agent::config_builder()
-            .tls_config(tls)
-            .http_status_as_error(false)
-            .timeout_global(Some(Duration::from_secs(20)))
-            .build();
-        Self(config.into())
+        Self(agent(Duration::from_secs(20)))
     }
 
     fn finish(res: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<(u16, Value), String> {

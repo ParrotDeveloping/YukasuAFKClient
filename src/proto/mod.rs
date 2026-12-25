@@ -1,11 +1,18 @@
 pub mod buf;
 pub mod conn;
+pub mod data;
+pub mod entities;
+pub mod game;
+pub mod items;
+pub mod map;
 pub mod nbt;
+pub mod physics;
 pub mod session;
 pub mod sign;
 pub mod status;
 pub mod text;
 pub mod versions;
+pub mod world;
 
 use versions::{VERSIONS, Version};
 

@@ -1,18 +1,21 @@
 import { ListView, ComboBox, TextEdit, Palette } from "std-widgets.slint";
-import { Theme, Btn, ButtonKind, Field, Toggle, Label, Modal } from "widgets.slint";
+import { Theme, Btn, ButtonKind, Field, Toggle, Label, Modal, Tab } from "widgets.slint";
+import { ControlPage, TasksPage, SlotCell, TaskRow } from "control.slint";
+export { SlotCell, TaskRow, Theme }
 
 export struct AccountRow { name: string, microsoft: bool }
 export struct ChatLine { time: string, body: styled-text }
 export enum Status { idle, connecting, logging-in, online, waiting }
 export enum Dialog { none, add-account, microsoft, join-commands }
+export enum Page { chat, control, tasks }
 
 export component AppWindow inherits Window {
     title: "Yukasu AFK";
     icon: @image-url("../assets/icon.png");
-    preferred-width: 1020px;
-    preferred-height: 680px;
-    min-width: 780px;
-    min-height: 560px;
+    preferred-width: 1040px;
+    preferred-height: 700px;
+    min-width: 1000px;
+    min-height: 640px;
     background: Theme.bg;
     default-font-family: "Segoe UI";
     default-font-size: 13px;
@@ -39,6 +42,34 @@ export component AppWindow inherits Window {
     in property <string> food;
     in property <string> memory;
 
+    in-out property <Page> page;
+    in property <image> map;
+    in property <string> place;
+    in property <string> facing;
+    in property <string> target;
+    in property <bool> target-near;
+    in property <string> notice;
+    in property <[SlotCell]> armor;
+    in property <[SlotCell]> main-slots;
+    in property <[SlotCell]> hotbar;
+    in property <string> inventory-note;
+    in-out property <int> chosen-slot: -1;
+    in property <bool> has-item;
+    in property <styled-text> item-name;
+    in property <string> item-info;
+    in property <[styled-text]> item-lore;
+    in property <[TaskRow]> tasks;
+    in property <[string]> task-actions;
+    in property <string> task-error;
+    in property <int> tasks-on;
+    in property <int> held-actions;
+
+    in property <string> version;
+    // Empty while there is nothing newer.
+    in property <string> new-version;
+    in-out property <string> update-note;
+    in property <bool> updating;
+
     in-out property <Dialog> dialog;
     in-out property <string> dialog-error;
     in property <string> login-code;
@@ -59,11 +90,35 @@ export component AppWindow inherits Window {
     callback open-link(string);
     callback to-tray;
     callback history(int) -> string;
+    callback set-blocky(bool);
+    callback show-page(Page);
+    callback walk(int, int, bool);
+    callback turn(float, float);
+    callback hit;
+    callback use-item;
+    callback choose-slot(int);
+    callback throw-item(int, bool);
+    callback hold-slot(int);
+    callback add-task(int, string, string) -> bool;
+    callback toggle-task(int, bool);
+    callback remove-task(int);
+    callback check-update;
+    callback install-update;
+    callback show-release;
 
     property <bool> active: status != Status.idle;
     property <bool> online: status == Status.online;
 
     init => { Palette.color-scheme = ColorScheme.dark; }
+
+    if Theme.blocky: Image {
+        width: 100%;
+        height: 100%;
+        source: @image-url("../assets/dirt.png");
+        horizontal-tiling: repeat;
+        vertical-tiling: repeat;
+        image-rendering: pixelated;
+    }
 
     HorizontalLayout {
         // ------------------------------------------------------------ sidebar
@@ -79,6 +134,25 @@ export component AppWindow inherits Window {
                     padding-bottom: 6px;
                     Image { source: @image-url("../assets/icon.png"); width: 28px; height: 28px; image-rendering: pixelated; }
                     Text { text: "Yukasu AFK"; color: Theme.text; font-size: 17px; font-weight: 700; vertical-alignment: center; }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.new-version != "" ? "Yeni: " + root.new-version : "v" + root.version;
+                        color: root.new-version != "" ? Theme.accent : update-touch.has-hover ? Theme.text : Theme.muted;
+                        font-size: 11px;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                        accessible-role: button;
+                        accessible-label: "Güncelleme ara";
+                        accessible-action-default => { update-touch.clicked(); }
+                        update-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                // Where the answer is shown.
+                                if (root.page == Page.control) { root.show-page(Page.chat); }
+                                root.check-update();
+                            }
+                        }
+                    }
                 }
 
                 Label { text: "Hesap"; }
@@ -260,6 +334,76 @@ export component AppWindow inherits Window {
                 }
             }
 
+            // The control page needs all the height there is.
+            if root.page != Page.control && (root.new-version != "" || root.update-note != ""): Rectangle {
+                height: 46px;
+                background: Theme.side;
+                border-radius: Theme.radius;
+                border-width: 1px;
+                border-color: root.new-version != "" ? Theme.accent : Theme.line;
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 8px;
+                    padding-top: 7px;
+                    padding-bottom: 7px;
+                    spacing: 10px;
+                    if root.new-version != "": Text { text: "Yeni sürüm: " + root.new-version; color: Theme.text; font-weight: 600; vertical-alignment: center; }
+                    Text { horizontal-stretch: 1; text: root.update-note != "" ? root.update-note : "Uygulama yeniden başlar, bağlantın kesilir."; color: Theme.muted; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                    if root.new-version != "": Btn { text: "Yenilikler"; font-size: 12px; min-height: 30px; clicked => { root.show-release(); } }
+                    if root.new-version != "" && !root.updating: Btn { kind: ButtonKind.primary; text: "Güncelle"; font-size: 12px; min-height: 30px; clicked => { root.install-update(); } }
+                    if root.new-version == "": Btn { text: "Tamam"; font-size: 12px; min-height: 30px; clicked => { root.update-note = ""; } }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 6px;
+                Tab { text: "Sohbet"; active: root.page == Page.chat; clicked => { root.show-page(Page.chat); } }
+                Tab { text: "Kontrol"; active: root.page == Page.control; clicked => { root.show-page(Page.control); } }
+                Tab { text: root.tasks-on > 0 ? "Otomatik (" + root.tasks-on + ")" : "Otomatik"; active: root.page == Page.tasks; clicked => { root.show-page(Page.tasks); } }
+                Rectangle { horizontal-stretch: 1; }
+                Text { text: "Görünüm"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                Tab { text: "Mavi"; active: !Theme.blocky; clicked => { root.set-blocky(false); } }
+                Tab { text: "Minecraft"; active: Theme.blocky; clicked => { root.set-blocky(true); } }
+            }
+
+            if root.page == Page.control: ControlPage {
+                vertical-stretch: 1;
+                online: root.online;
+                map: root.map;
+                place: root.place;
+                facing: root.facing;
+                target: root.target;
+                target-near: root.target-near;
+                notice: root.notice;
+                armor: root.armor;
+                main: root.main-slots;
+                hotbar: root.hotbar;
+                inventory-note: root.inventory-note;
+                chosen <=> root.chosen-slot;
+                has-item: root.has-item;
+                item-name: root.item-name;
+                item-info: root.item-info;
+                item-lore: root.item-lore;
+                walk(ahead, side, jump) => { root.walk(ahead, side, jump); }
+                turn(side, down) => { root.turn(side, down); }
+                hit => { root.hit(); }
+                use => { root.use-item(); }
+                choose(slot) => { root.choose-slot(slot); }
+                throw(slot, all) => { root.throw-item(slot, all); }
+                hold(slot) => { root.hold-slot(slot); }
+                init => { self.focus-keys(); }
+            }
+            if root.page == Page.tasks: TasksPage {
+                vertical-stretch: 1;
+                tasks: root.tasks;
+                actions: root.task-actions;
+                error: root.task-error;
+                held-actions: root.held-actions;
+                toggled(i, on) => { root.toggle-task(i, on); }
+                remove(i) => { root.remove-task(i); }
+                add(kind, every, text) => { root.add-task(kind, every, text) }
+            }
+
             if root.has-overlay && root.online: Rectangle {
                 height: strip.preferred-height + 14px;
                 background: Theme.side;
@@ -274,10 +418,10 @@ export component AppWindow inherits Window {
                 }
             }
 
-            Rectangle {
+            if root.page == Page.chat: Rectangle {
                 vertical-stretch: 1;
                 background: Theme.side;
-                border-radius: 10px;
+                border-radius: Theme.big-radius;
                 clip: true;
                 if root.chat-count == 0: VerticalLayout {
                     alignment: center;
@@ -292,6 +436,9 @@ export component AppWindow inherits Window {
                     y: 8px;
                     width: parent.width - 8px;
                     height: parent.height - 16px;
+                    init => {
+                        if (root.chat-count > 0) { self.ensure-row-visible(root.chat-count - 1, ScrollBehavior.instant); }
+                    }
                     changed serial => {
                         if (self.follow && root.chat-count > 0) { self.ensure-row-visible(root.chat-count - 1, ScrollBehavior.instant); }
                     }
@@ -332,7 +479,7 @@ export component AppWindow inherits Window {
                 }
             }
 
-            HorizontalLayout {
+            if root.page == Page.chat: HorizontalLayout {
                 spacing: 10px;
                 message := Field {
                     horizontal-stretch: 1;
@@ -387,7 +534,7 @@ export component AppWindow inherits Window {
         if root.login-code == "" && root.dialog-error == "": Text { text: "Microsoft'tan giriş kodu alınıyor"; color: Theme.muted; }
         if root.login-code != "": VerticalLayout {
             spacing: 14px;
-            Text { text: "Açılan sayfaya bu kodu yaz ve hesabınla giriş yap. Bitince bu pencere kendiliğinden kapanır."; color: Theme.muted; wrap: word-wrap; }
+            Text { text: "Açılan sayfaya bu kodu yaz ve eklemek istediğin hesapla giriş yap. Tarayıcın başka bir Microsoft hesabındaysa sayfayı gizli pencerede aç. Bitince bu pencere kendiliğinden kapanır."; color: Theme.muted; wrap: word-wrap; }
             Rectangle {
                 height: 64px;
                 background: Theme.bg;

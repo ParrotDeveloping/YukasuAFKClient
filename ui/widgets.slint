@@ -1,18 +1,59 @@
 // Small widget set shared by all screens.
 
 export global Theme {
-    out property <color> bg: #0f131b;
-    out property <color> side: #141a25;
-    out property <color> card: #1c2433;
-    out property <color> hover: #243044;
-    out property <color> line: #2a364a;
-    out property <color> text: #e6e9ef;
-    out property <color> muted: #8c9ab2;
-    out property <color> accent: #4d9fff;
-    out property <color> on-accent: #06152b;
-    out property <color> ok: #62c37b;
-    out property <color> bad: #ec7069;
-    out property <length> radius: 8px;
+    // The blocky look: dirt behind everything, stone buttons and light gray panels.
+    in-out property <bool> blocky;
+    out property <color> bg: blocky ? #1c1c1c : #0f131b;
+    out property <color> side: blocky ? #000000a0 : #141a25;
+    out property <color> dialog: blocky ? #262626 : #141a25;
+    out property <color> card: blocky ? #00000060 : #1c2433;
+    out property <color> hover: blocky ? #ffffff28 : #243044;
+    out property <color> line: blocky ? #7a7a7a : #2a364a;
+    out property <color> text: blocky ? #ffffff : #e6e9ef;
+    out property <color> muted: blocky ? #bdbdbd : #8c9ab2;
+    out property <color> accent: blocky ? #7ddb3c : #4d9fff;
+    out property <color> on-accent: blocky ? #10240a : #06152b;
+    out property <color> ok: blocky ? #55ff55 : #62c37b;
+    out property <color> bad: blocky ? #ff6b60 : #ec7069;
+    // Panels that hold controls. In the blocky look they are light, so their text is dark.
+    out property <color> panel: blocky ? #c6c6c6 : side;
+    out property <color> panel-text: blocky ? #333333 : text;
+    out property <color> panel-muted: blocky ? #565656 : muted;
+    out property <color> panel-accent: blocky ? #1f6b12 : accent;
+    out property <color> panel-bad: blocky ? #a31515 : bad;
+    out property <length> radius: blocky ? 0px : 8px;
+    out property <length> big-radius: blocky ? 0px : 10px;
+}
+
+// Light along two edges and shade along the other two: raised, or sunken with the colors swapped.
+export component Bevel inherits Rectangle {
+    in property <color> light: #ffffff;
+    in property <color> shade: #555555;
+    in property <length> size: 2px;
+    Rectangle { x: 0; y: 0; width: 100%; height: root.size; background: root.light; }
+    Rectangle { x: 0; y: 0; width: root.size; height: 100%; background: root.light; }
+    Rectangle { x: 0; y: parent.height - root.size; width: 100%; height: root.size; background: root.shade; }
+    Rectangle { x: parent.width - root.size; y: 0; width: root.size; height: 100%; background: root.shade; }
+}
+
+// Stone surface of a button, with its black outline.
+export component Stone inherits Rectangle {
+    in property <bool> enabled: true;
+    in property <bool> lit;
+    in property <bool> pressed;
+    background: #000000;
+    clip: true;
+    Rectangle {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        clip: true;
+        background: #2c2c2c;
+        if root.enabled: Image { width: 100%; height: 100%; source: @image-url("../assets/stone.png"); horizontal-tiling: repeat; vertical-tiling: repeat; image-rendering: pixelated; }
+        if root.enabled && root.lit: Rectangle { background: #5a6fd070; }
+        if root.enabled: Bevel { light: root.pressed ? #4a4a4a : root.lit ? #c5cdf5 : #aaaaaa; shade: root.pressed ? #9a9a9a : #4a4a4a; }
+    }
 }
 
 export enum ButtonKind { primary, plain, danger, ghost }
@@ -30,8 +71,9 @@ export component Btn inherits Rectangle {
     min-height: 34px;
     vertical-stretch: 0;
     min-width: label.preferred-width + 28px;
+    property <bool> stone: Theme.blocky && kind != ButtonKind.ghost;
     border-radius: Theme.radius;
-    border-width: fs.has-focus ? 2px : kind == ButtonKind.plain || kind == ButtonKind.danger ? 1px : 0px;
+    border-width: stone ? 0px : fs.has-focus ? 2px : kind == ButtonKind.plain || kind == ButtonKind.danger ? 1px : 0px;
     border-color: fs.has-focus ? (kind == ButtonKind.primary ? Theme.text : Theme.accent) : kind == ButtonKind.danger ? Theme.bad.with-alpha(0.45) : Theme.line;
     background: !enabled ? Theme.card : touch.pressed ? base.darker(0.15) : touch.has-hover ? (kind == ButtonKind.primary ? base.brighter(0.12) : Theme.hover) : base;
     accessible-role: button;
@@ -39,11 +81,13 @@ export component Btn inherits Rectangle {
     accessible-enabled: root.enabled;
     accessible-action-default => { touch.clicked(); }
 
+    if root.stone: Stone { enabled: root.enabled; lit: touch.has-hover || fs.has-focus; pressed: touch.pressed; }
+    if root.stone && root.enabled: Text { x: (parent.width - self.width) / 2 + 1.5px; y: (parent.height - self.height) / 2 + 1.5px; text: root.text; color: #303030; font-size: root.font-size; font-weight: 700; }
     label := Text {
         text: root.text;
-        color: root.enabled ? root.ink : Theme.muted;
+        color: root.stone ? (!root.enabled ? #9a9a9a : touch.has-hover ? #ffffa0 : root.kind == ButtonKind.danger ? #ffb0a8 : root.kind == ButtonKind.primary ? #b8ff8a : #ffffff) : root.enabled ? root.ink : Theme.muted;
         font-size: root.font-size;
-        font-weight: root.kind == ButtonKind.primary ? 700 : 500;
+        font-weight: root.stone || root.kind == ButtonKind.primary ? 700 : 500;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -78,9 +122,9 @@ export component Field inherits Rectangle {
     min-height: 38px;
     vertical-stretch: 0;
     border-radius: Theme.radius;
-    background: Theme.bg;
+    background: Theme.blocky ? #000000 : Theme.bg;
     border-width: 1px;
-    border-color: input.has-focus ? Theme.accent : Theme.line;
+    border-color: input.has-focus ? (Theme.blocky ? #ffffff : Theme.accent) : Theme.blocky ? #a0a0a0 : Theme.line;
     clip: true;
 
     TouchArea {
@@ -141,6 +185,8 @@ export component Toggle inherits Rectangle {
     in property <string> text;
     in property <string> hint;
     in-out property <bool> checked;
+    // Sits on a panel, where the text color differs in the blocky look.
+    in property <bool> on-panel;
     callback toggled(bool);
     function flip() {
         root.checked = !root.checked;
@@ -161,24 +207,25 @@ export component Toggle inherits Rectangle {
             alignment: center;
             spacing: 2px;
             horizontal-stretch: 1;
-            Text { text: root.text; color: Theme.text; font-size: 13px; }
-            Text { text: root.hint; color: Theme.muted; font-size: 11px; wrap: word-wrap; }
+            Text { text: root.text; color: root.on-panel ? Theme.panel-text : Theme.text; font-size: 13px; }
+            Text { text: root.hint; color: root.on-panel ? Theme.panel-muted : Theme.muted; font-size: 11px; wrap: word-wrap; }
         }
         VerticalLayout {
             alignment: center;
             Rectangle {
                 width: 36px;
                 height: 20px;
-                border-radius: 10px;
-                background: root.checked ? Theme.accent : Theme.line;
-                border-width: fs.has-focus ? 2px : 0px;
-                border-color: Theme.text;
+                border-radius: Theme.blocky ? 0px : 10px;
+                background: root.checked ? Theme.accent : Theme.blocky ? #4c4c4c : Theme.line;
+                border-width: fs.has-focus ? 2px : Theme.blocky ? 1px : 0px;
+                border-color: Theme.blocky && !fs.has-focus ? #000000 : Theme.text;
                 Rectangle {
                     x: root.checked ? 19px : 3px;
                     width: 14px;
                     height: 14px;
-                    border-radius: 7px;
-                    background: root.checked ? Theme.on-accent : Theme.muted;
+                    border-radius: Theme.blocky ? 0px : 7px;
+                    background: Theme.blocky ? #d8d8d8 : root.checked ? Theme.on-accent : Theme.muted;
+                    if Theme.blocky: Bevel { light: #ffffff; shade: #7a7a7a; }
                 }
             }
         }
@@ -197,6 +244,36 @@ export component Toggle inherits Rectangle {
         mouse-cursor: pointer;
         clicked => { root.flip(); }
     }
+}
+
+export component Tab inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked;
+    height: 32px;
+    min-width: name.preferred-width + 28px;
+    border-radius: Theme.radius;
+    background: active ? Theme.card : touch.has-hover ? Theme.hover : transparent;
+    border-width: fs.has-focus ? 2px : 0px;
+    border-color: Theme.accent;
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-item-selected: root.active;
+    accessible-action-default => { root.clicked(); }
+    if Theme.blocky: Stone { lit: touch.has-hover || fs.has-focus; pressed: root.active; }
+    name := Text { text: root.text; color: root.active ? (Theme.blocky ? #ffffa0 : Theme.text) : Theme.blocky ? #ffffff : Theme.muted; font-weight: 600; }
+    if root.active && !Theme.blocky: Rectangle { y: parent.height - 3px; width: parent.width - 28px; height: 2px; border-radius: 1px; background: Theme.accent; }
+    fs := FocusScope {
+        focus-on-click: false;
+        key-pressed(e) => {
+            if (e.text == Key.Return || e.text == Key.Space) {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
 export component Label inherits Text {
@@ -224,10 +301,11 @@ export component Modal inherits Rectangle {
         Rectangle {
             width: root.panel-width;
             height: body.preferred-height;
-            background: Theme.side;
-            border-radius: 12px;
-            border-width: 1px;
-            border-color: Theme.line;
+            background: Theme.dialog;
+            border-radius: Theme.blocky ? 0px : 12px;
+            border-width: Theme.blocky ? 2px : 1px;
+            border-color: Theme.blocky ? #000000 : Theme.line;
+            if Theme.blocky: Bevel { x: 2px; y: 2px; width: parent.width - 4px; height: parent.height - 4px; light: #6a6a6a; shade: #111111; }
             body := VerticalLayout {
                 padding: 22px;
                 spacing: 14px;

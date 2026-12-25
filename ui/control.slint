@@ -1,0 +1,371 @@
+// The control panel: where the player stands, walking, looking around and the inventory, plus the
+// page with repeated actions.
+
+import { ComboBox, ScrollView } from "std-widgets.slint";
+import { Theme, Btn, ButtonKind, Field, Toggle, Label, Bevel, Stone } from "widgets.slint";
+
+export struct SlotCell { slot: int, label: string, count: int, tint: color, icon: image, has-icon: bool, filled: bool, held: bool }
+export struct TaskRow { title: string, hint: string, on: bool }
+
+component Card inherits Rectangle {
+    in property <string> title;
+    in property <string> note;
+    background: Theme.panel;
+    border-radius: Theme.big-radius;
+    border-width: Theme.blocky ? 1px : 0px;
+    border-color: #000000;
+    if Theme.blocky: Bevel { x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px; light: #ffffff; shade: #555555; }
+    VerticalLayout {
+        padding: 14px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 10px;
+            Text { text: root.title; color: Theme.panel-text; font-size: 14px; font-weight: 700; }
+            Text { text: root.note; color: Theme.panel-muted; font-size: 11px; horizontal-stretch: 1; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
+        }
+        @children
+    }
+}
+
+// Acts for as long as it is held down.
+component Hold inherits Rectangle {
+    in property <string> text;
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <bool> lit;
+    out property <bool> held: enabled && touch.pressed;
+    callback tapped;
+    min-height: 34px;
+    // Three in a row are as wide as the map above them.
+    width: 60px;
+    border-radius: Theme.radius;
+    border-width: Theme.blocky ? 0px : 1px;
+    border-color: held || lit ? Theme.accent : Theme.line;
+    background: held || lit ? Theme.accent.with-alpha(0.25) : touch.has-hover && enabled ? Theme.hover : Theme.card;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.tapped(); }
+    if Theme.blocky: Stone { enabled: root.enabled; lit: root.held || root.lit || touch.has-hover; pressed: root.held || root.lit; }
+    Text { text: root.text; color: !root.enabled ? Theme.muted : Theme.blocky && touch.has-hover ? #ffffa0 : Theme.text; font-size: 13px; font-weight: 600; }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) { root.tapped(); }
+        }
+    }
+}
+
+component Slot inherits Rectangle {
+    in property <SlotCell> cell;
+    in property <bool> chosen;
+    out property <bool> has-hover: touch.has-hover;
+    callback clicked;
+    width: 43px;
+    height: 43px;
+    border-radius: Theme.blocky ? 0px : 6px;
+    background: Theme.blocky ? (touch.has-hover ? #a0a0a0 : cell.filled ? #5a5a5a : #8b8b8b) : chosen ? Theme.accent.with-alpha(0.22) : cell.filled ? (touch.has-hover ? Theme.hover : Theme.card) : Theme.bg;
+    border-width: Theme.blocky ? 0px : chosen || cell.held ? 2px : 1px;
+    border-color: chosen ? Theme.accent : cell.held ? Theme.text : Theme.line;
+    accessible-role: button;
+    accessible-label: cell.filled ? cell.label + " " + cell.count : "Boş yuva";
+    accessible-action-default => { root.clicked(); }
+    if Theme.blocky: Bevel { light: #373737; shade: #ffffff; }
+    if Theme.blocky && (root.cell.held || root.chosen): Rectangle { border-width: 2px; border-color: root.chosen ? #ffff70 : #111111; }
+    if cell.filled: Rectangle {
+        clip: true;
+        if cell.has-icon: Image { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; width: 32px; height: 32px; source: cell.icon; image-rendering: pixelated; }
+        if !cell.has-icon: Text { x: 4px; y: 3px; width: parent.width - 6px; height: 25px; text: cell.label; color: Theme.text; font-size: 9px; wrap: word-wrap; overflow: elide; vertical-alignment: top; }
+        if !cell.has-icon: Rectangle { x: 4px; y: parent.height - 7px; width: 12px; height: 3px; border-radius: 1.5px; background: cell.tint; }
+        if cell.count > 1: Text { x: parent.width - self.width - 4px; y: parent.height - self.height - 1px; text: cell.count; color: #000000c0; font-size: 11px; font-weight: 700; }
+        if cell.count > 1: Text { x: parent.width - self.width - 5px; y: parent.height - self.height - 2px; text: cell.count; color: Theme.text; font-size: 11px; font-weight: 700; }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+export component ControlPage inherits Rectangle {
+    in property <bool> online;
+    in property <image> map;
+    in property <string> place;
+    in property <string> facing;
+    in property <string> target;
+    in property <bool> target-near;
+    in property <string> notice;
+    in property <[SlotCell]> armor;
+    in property <[SlotCell]> main;
+    in property <[SlotCell]> hotbar;
+    in property <string> inventory-note;
+    in-out property <int> chosen: -1;
+    in property <bool> has-item;
+    in property <styled-text> item-name;
+    in property <string> item-info;
+    in property <[styled-text]> item-lore;
+    callback walk(int, int, bool);
+    callback turn(float, float);
+    callback hit;
+    callback use;
+    // Name of the item under the mouse.
+    property <string> hovered;
+    callback choose(int);
+    callback throw(int, bool);
+    callback hold(int);
+
+    property <bool> key-w;
+    property <bool> key-a;
+    property <bool> key-s;
+    property <bool> key-d;
+    property <bool> key-jump;
+    property <bool> key-left;
+    property <bool> key-right;
+    property <bool> key-up;
+    property <bool> key-down;
+    property <bool> go-ahead: online && (key-w || ahead.held);
+    property <bool> go-back: online && (key-s || back.held);
+    property <bool> go-left: online && (key-a || left.held);
+    property <bool> go-right: online && (key-d || right.held);
+    property <bool> go-jump: online && (key-jump || jump.held);
+    // One number for all of them, so that one change is reported once.
+    property <int> keys: (go-ahead ? 1 : 0) + (go-back ? 2 : 0) + (go-left ? 4 : 0) + (go-right ? 8 : 0) + (go-jump ? 16 : 0);
+    changed keys => {
+        root.walk((go-ahead ? 1 : 0) - (go-back ? 1 : 0), (go-left ? 1 : 0) - (go-right ? 1 : 0), go-jump);
+    }
+    property <float> turn-side: (key-right || look-right.held ? 1 : 0) - (key-left || look-left.held ? 1 : 0);
+    property <float> turn-down: (key-down || look-down.held ? 1 : 0) - (key-up || look-up.held ? 1 : 0);
+    Timer {
+        interval: 50ms;
+        running: root.online && (root.turn-side != 0 || root.turn-down != 0);
+        triggered => { root.turn(root.turn-side * 5, root.turn-down * 4); }
+    }
+    function hover(name: string, on: bool) {
+        if (on) { root.hovered = name; } else if (root.hovered == name) { root.hovered = ""; }
+    }
+    public function focus-keys() { keyboard.focus(); }
+
+    function key(text: string, down: bool) -> bool {
+        if (text == "w" || text == "W") { root.key-w = down; return true; }
+        if (text == "a" || text == "A") { root.key-a = down; return true; }
+        if (text == "s" || text == "S") { root.key-s = down; return true; }
+        if (text == "d" || text == "D") { root.key-d = down; return true; }
+        if (text == Key.Space) { root.key-jump = down; return true; }
+        if (text == Key.LeftArrow) { root.key-left = down; return true; }
+        if (text == Key.RightArrow) { root.key-right = down; return true; }
+        if (text == Key.UpArrow) { root.key-up = down; return true; }
+        if (text == Key.DownArrow) { root.key-down = down; return true; }
+        return false;
+    }
+
+    keyboard := FocusScope {
+        key-pressed(e) => { root.key(e.text, true) ? accept : reject }
+        key-released(e) => { root.key(e.text, false) ? accept : reject }
+        focus-changed-event => {
+            // Releases outside this page would go unnoticed.
+            if (!self.has-focus) {
+                root.key-w = false; root.key-a = false; root.key-s = false; root.key-d = false; root.key-jump = false;
+                root.key-left = false; root.key-right = false; root.key-up = false; root.key-down = false;
+            }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            VerticalLayout {
+                width: 220px;
+                alignment: start;
+                Card {
+                    title: "Hareket";
+                    note: root.online ? root.facing : "";
+                    Rectangle {
+                        height: 192px;
+                        Rectangle {
+                            width: 192px;
+                            height: 192px;
+                            border-radius: Theme.radius;
+                            background: Theme.blocky ? #000000 : Theme.bg;
+                            border-width: Theme.blocky ? 2px : 0px;
+                            border-color: #373737;
+                            clip: true;
+                            Image { source: root.map; width: 100%; height: 100%; image-rendering: pixelated; visible: root.online; }
+                            if !root.online: Text { text: "Harita, sunucuya\ngirince görünür"; color: Theme.muted; font-size: 12px; horizontal-alignment: center; }
+                        }
+                    }
+                    VerticalLayout {
+                        spacing: 3px;
+                        Text { text: root.online ? root.place : " "; color: Theme.panel-text; font-size: 12px; horizontal-alignment: center; overflow: elide; }
+                        Text { text: root.online ? root.target : " "; color: root.target-near ? Theme.panel-accent : Theme.panel-muted; font-size: 12px; horizontal-alignment: center; overflow: elide; }
+                    }
+                    VerticalLayout {
+                        spacing: 6px;
+                        HorizontalLayout {
+                            spacing: 6px;
+                            look-left := Hold { text: "↶"; label: "Sola dön"; enabled: root.online; tapped => { keyboard.focus(); root.turn(-5, 0); } }
+                            ahead := Hold { text: "İleri"; label: "İleri yürü"; enabled: root.online; lit: root.key-w; tapped => { keyboard.focus(); } }
+                            look-right := Hold { text: "↷"; label: "Sağa dön"; enabled: root.online; tapped => { keyboard.focus(); root.turn(5, 0); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            left := Hold { text: "Sol"; label: "Sola yürü"; enabled: root.online; lit: root.key-a; tapped => { keyboard.focus(); } }
+                            back := Hold { text: "Geri"; label: "Geri yürü"; enabled: root.online; lit: root.key-s; tapped => { keyboard.focus(); } }
+                            right := Hold { text: "Sağ"; label: "Sağa yürü"; enabled: root.online; lit: root.key-d; tapped => { keyboard.focus(); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            look-up := Hold { text: "Yukarı"; label: "Yukarı bak"; enabled: root.online; tapped => { keyboard.focus(); root.turn(0, -4); } }
+                            jump := Hold { text: "Zıpla"; label: "Zıpla"; enabled: root.online; lit: root.key-jump; tapped => { keyboard.focus(); } }
+                            look-down := Hold { text: "Aşağı"; label: "Aşağı bak"; enabled: root.online; tapped => { keyboard.focus(); root.turn(0, 4); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            Btn { horizontal-stretch: 1; text: "Vur"; enabled: root.online; clicked => { root.hit(); } }
+                            Btn { horizontal-stretch: 1; text: "Sağ tıkla"; enabled: root.online; clicked => { root.use(); } }
+                        }
+                    }
+                    Text { text: "Klavye: W A S D, boşluk, ok tuşları"; color: Theme.panel-muted; font-size: 11px; horizontal-alignment: center; }
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 12px;
+                if root.online && root.notice != "": Rectangle {
+                    background: Theme.blocky ? #000000a0 : Theme.accent.with-alpha(0.14);
+                    border-radius: Theme.radius;
+                    VerticalLayout { padding: 10px; Text { text: root.notice; color: Theme.text; font-size: 12px; wrap: word-wrap; } }
+                }
+                Card {
+                    title: "Envanter";
+                    note: root.hovered != "" ? root.hovered : root.inventory-note;
+                    vertical-stretch: 1;
+                    HorizontalLayout {
+                        spacing: 3px;
+                        alignment: start;
+                        for cell in root.armor: Slot { cell: cell; chosen: root.chosen == cell.slot; clicked => { root.choose(cell.slot); } changed has-hover => { root.hover(cell.label, self.has-hover); } }
+                        VerticalLayout { padding-left: 8px; alignment: center; Text { text: "Zırh ve ikinci el"; color: Theme.panel-muted; font-size: 11px; } }
+                    }
+                    Rectangle {
+                        height: 3 * 43px + 6px;
+                        for cell[i] in root.main: Slot { x: mod(i, 9) * 46px; y: floor(i / 9) * 46px; cell: cell; chosen: root.chosen == cell.slot; clicked => { root.choose(cell.slot); } changed has-hover => { root.hover(cell.label, self.has-hover); } }
+                    }
+                    HorizontalLayout {
+                        spacing: 3px;
+                        alignment: start;
+                        for cell in root.hotbar: Slot { cell: cell; chosen: root.chosen == cell.slot; clicked => { root.choose(cell.slot); } changed has-hover => { root.hover(cell.label, self.has-hover); } }
+                    }
+                    Rectangle { height: 1px; background: Theme.blocky ? #8b8b8b : Theme.line; }
+                    if !root.has-item: Text {
+                        text: root.online ? "Bir eşyaya tıkla: bilgisini gör, yere at ya da eline al." : "Eşyaların, sunucuya girince burada görünür.";
+                        color: Theme.panel-muted;
+                        wrap: word-wrap;
+                        vertical-stretch: 1;
+                        vertical-alignment: top;
+                    }
+                    if root.has-item: VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 10px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Btn { text: "1 tane at"; clicked => { root.throw(root.chosen, false); } }
+                            Btn { text: "Hepsini at"; kind: ButtonKind.danger; clicked => { root.throw(root.chosen, true); } }
+                            if root.chosen >= 36 && root.chosen <= 44: Btn { text: "Eline al"; clicked => { root.hold(root.chosen - 36); } }
+                        }
+                        // Colored names need a dark background, like the game's own tooltips.
+                        Rectangle {
+                            vertical-stretch: 1;
+                            min-height: 70px;
+                            background: Theme.blocky ? #150a1e : transparent;
+                            border-width: Theme.blocky ? 2px : 0px;
+                            border-color: #3b1a78;
+                            ScrollView {
+                                x: Theme.blocky ? 10px : 0px;
+                                y: Theme.blocky ? 8px : 0px;
+                                width: parent.width - 2 * self.x;
+                                height: parent.height - 2 * self.y;
+                                VerticalLayout {
+                                    alignment: start;
+                                    spacing: 2px;
+                                    StyledText { text: root.item-name; default-color: Theme.text; default-font-size: 14px; }
+                                    Text { text: root.item-info; color: Theme.muted; font-size: 11px; }
+                                    for line in root.item-lore: StyledText { text: line; default-color: Theme.muted; default-font-size: 12px; }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component TasksPage inherits Rectangle {
+    in property <[TaskRow]> tasks;
+    in property <[string]> actions;
+    in property <string> error;
+    // The first ones are held down all the time and need no seconds.
+    in property <int> held-actions;
+    callback toggled(int, bool);
+    callback remove(int);
+    // Kind of action, seconds and message; true when it was accepted.
+    callback add(int, string, string) -> bool;
+    property <bool> held: kind.current-index < root.held-actions;
+    property <bool> with-text: kind.current-index == root.actions.length - 1;
+
+    VerticalLayout {
+        spacing: 12px;
+        Card {
+            title: "Yeni otomatik komut";
+            HorizontalLayout {
+                spacing: 8px;
+                Rectangle {
+                    width: 190px;
+                    background: Theme.blocky ? #262626 : transparent;
+                    kind := ComboBox { width: 100%; height: 100%; model: root.actions; current-index: 0; }
+                }
+                every := Field { visible: !root.held; width: 70px; text: "30"; placeholder: "30"; accepted => { add-button.clicked(); } }
+                Text { visible: !root.held; text: "saniyede bir"; color: Theme.panel-text; vertical-alignment: center; }
+                Rectangle { horizontal-stretch: 1; }
+                add-button := Btn {
+                    kind: ButtonKind.primary;
+                    text: "Ekle";
+                    min-height: 38px;
+                    clicked => {
+                        if (root.add(kind.current-index, every.text, message.text)) { message.text = ""; }
+                    }
+                }
+            }
+            message := Field {
+                visible: root.with-text;
+                min-height: root.with-text ? 38px : 0px;
+                max-height: root.with-text ? 38px : 0px;
+                placeholder: "Gönderilecek mesaj ya da /komut";
+                accepted => { add-button.clicked(); }
+            }
+            if root.error != "": Text { text: root.error; color: Theme.panel-bad; wrap: word-wrap; }
+            Text {
+                text: "Sunucudayken kendiliğinden tekrarlanır, yeniden bağlanınca da sürer. Vur, haritada baktığın yöndeki 3 bloktan yakın canlıya vurur; yönünü Kontrol sekmesinden ayarla. Sol tıka basılı tut, baktığın bloğu kırar ve sıradakine geçer. Sağ tıka basılı tut, elindekini kullanır: yer, olta atar, blok koyar.";
+                color: Theme.panel-muted;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+        }
+        Card {
+            title: "Otomatik komutlar";
+            vertical-stretch: 1;
+            if root.tasks.length == 0: Text {
+                text: "Henüz yok. Örnek: Vur seç, 30 yaz, Ekle'ye bas.";
+                color: Theme.panel-muted;
+                vertical-stretch: 1;
+                vertical-alignment: top;
+            }
+            if root.tasks.length > 0: ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    alignment: start;
+                    padding-right: 12px;
+                    for task[i] in root.tasks: HorizontalLayout {
+                        spacing: 12px;
+                        Toggle { horizontal-stretch: 1; min-height: 48px; on-panel: true; text: task.title; hint: task.hint; checked: task.on; toggled(on) => { root.toggled(i, on); } }
+                        VerticalLayout { alignment: center; Btn { kind: Theme.blocky ? ButtonKind.danger : ButtonKind.ghost; text: "Sil"; min-height: 30px; font-size: 12px; clicked => { root.remove(i); } } }
+                    }
+                }
+            }
+        }
+    }
+}

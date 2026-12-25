@@ -1,7 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use slint::{ComponentHandle, Model, ModelRc, SharedString, StyledText, VecModel};
+use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, StyledText, VecModel};
 use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,14 +12,19 @@ use yukasu_afk::auth::{Http, valid_offline_name};
 use yukasu_afk::config::{Config, SavedAccount};
 use yukasu_afk::dns::parse_address;
 use yukasu_afk::fonts::use_symbol_font;
+use yukasu_afk::proto::game::InventoryView;
 use yukasu_afk::proto::session::{self, Account, Command, Event, Options, State};
 use yukasu_afk::proto::text::Text;
 use yukasu_afk::proto::versions::VERSIONS;
+use yukasu_afk::update::{self, Release};
 use yukasu_afk::win;
+
+mod panel;
 
 slint::include_modules!();
 
 const MAX_LINES: usize = 500;
+const UPDATE_CHECK: Duration = Duration::from_secs(6 * 3600);
 const INFO: u32 = 0x8c9ab2;
 const GOOD: u32 = 0x62c37b;
 const BAD: u32 = 0xec7069;
@@ -39,6 +45,12 @@ struct App {
     sent_at: Cell<usize>,
     login_cancel: RefCell<Arc<AtomicBool>>,
     in_tray: Cell<bool>,
+    /// What the player carries, as last reported.
+    inventory: RefCell<Option<InventoryView>>,
+    /// Pictures by item name; `None` where there is none.
+    icons: RefCell<HashMap<String, Option<Image>>>,
+    /// A newer version waiting for the user's yes.
+    release: RefCell<Option<Release>>,
 }
 
 thread_local!(static APP: OnceCell<Rc<App>> = const { OnceCell::new() });
@@ -82,7 +94,11 @@ impl App {
         ui.set_version_index(row.map_or(0, |i| i as i32 + 1));
         ui.set_reconnect(config.reconnect);
         ui.set_anti_afk(config.anti_afk);
+        ui.global::<Theme>().set_blocky(config.blocky);
         self.show_join_commands(&config.join_commands());
+        drop(config);
+        self.show_tasks();
+        self.clear_panel();
     }
 
     fn show_join_commands(&self, text: &str) {
@@ -119,6 +135,21 @@ impl App {
             self.add_account(SavedAccount::offline(name));
         } else {
             self.ui.set_dialog_error("İsim 3-16 karakter olmalı; harf, rakam ve _ kullanılabilir.".into());
+        }
+    }
+
+    /// Shown when a server refuses an offline account.
+    fn ask_for_microsoft(&self) {
+        let config = self.config.borrow();
+        let name = config.accounts.get(config.selected).map_or("Bu hesap", |a| a.name.as_str());
+        self.ui.set_dialog_error(
+            format!("Sunucu premium hesap istiyor, {name} ise offline eklenmiş. Yukarıdan bu hesabın Microsoft girişini yap.")
+                .into(),
+        );
+        self.ui.set_dialog(Dialog::AddAccount);
+        // The window may be hidden in the tray, where nobody would see the question.
+        if self.in_tray.get() {
+            self.from_tray();
         }
     }
 
@@ -196,6 +227,8 @@ impl App {
                 reconnect: config.reconnect,
                 anti_afk: config.anti_afk,
                 join_commands: lines(&config.join_commands()),
+                tasks: config.tasks(),
+                watch: self.is_watching(),
             };
             (account, opts)
         };
@@ -233,6 +266,7 @@ impl App {
         self.overlay.take();
         self.ui.set_has_overlay(false);
         self.ui.set_status(Status::Idle);
+        self.clear_panel();
         self.update_tray();
     }
 
@@ -250,6 +284,7 @@ impl App {
         } else {
             self.online_since.set(None);
             self.ui.set_has_overlay(false);
+            self.clear_panel();
         }
         self.ui.set_status(status);
         self.refresh();
@@ -326,13 +361,69 @@ impl App {
         self.update_tray();
         if self.tray.show().is_ok() && self.ui.hide().is_ok() {
             self.in_tray.set(true);
+            self.walk(0, 0, false);
+            self.watch();
             // Give Windows back the pages that were only needed for drawing.
             slint::Timer::single_shot(Duration::from_secs(1), win::trim_memory);
         }
     }
 
+    // --------------------------------------------------------------- update
+
+    /// Asks GitHub for a newer version. `asked` when the user wants to hear about any outcome.
+    fn check_update(&self, asked: bool) {
+        if self.ui.get_updating() {
+            return;
+        }
+        if asked {
+            self.ui.set_update_note("Yeni sürüm aranıyor".into());
+        }
+        std::thread::spawn(move || {
+            let found = update::check(update::VERSION);
+            on_ui(move |app| {
+                if app.ui.get_updating() {
+                    return;
+                }
+                match found {
+                    Ok(Some(release)) => {
+                        app.ui.set_new_version(release.version.as_str().into());
+                        app.ui.set_update_note("".into());
+                        app.release.replace(Some(release));
+                    }
+                    Ok(None) if asked => app.ui.set_update_note("En yeni sürümü kullanıyorsun".into()),
+                    Err(e) if asked => app.ui.set_update_note(e.into()),
+                    _ => {}
+                }
+            });
+        });
+    }
+
+    fn install_update(&self) {
+        let Some(release) = self.release.borrow().clone() else { return };
+        if self.ui.get_updating() {
+            return;
+        }
+        self.ui.set_updating(true);
+        self.ui.set_update_note("İndiriliyor".into());
+        std::thread::spawn(move || {
+            let progress = |percent| on_ui(move |app| app.ui.set_update_note(format!("İndiriliyor: %{percent}").into()));
+            let result = std::env::current_exe().map_err(|e| e.to_string()).and_then(|exe| {
+                update::install(&release, &exe, progress)?;
+                std::process::Command::new(&exe).spawn().map_err(|e| format!("Güncellendi ama yeniden açılamadı: {e}"))
+            });
+            on_ui(move |app| match result {
+                Ok(_) => drop(slint::quit_event_loop()),
+                Err(e) => {
+                    app.ui.set_updating(false);
+                    app.ui.set_update_note(e.into());
+                }
+            });
+        });
+    }
+
     fn from_tray(&self) {
         self.in_tray.set(false);
+        self.watch();
         self.refresh();
         let _ = self.ui.show();
         let _ = self.tray.hide();
@@ -382,6 +473,16 @@ fn forward(id: u64, event: Event) {
                 app.ui.set_food(food.to_string().into());
             }
         }),
+        Event::Status(status) => return on_ui(move |app| {
+            if app.session.get() == id {
+                app.show_status(&status);
+            }
+        }),
+        Event::Inventory(view) => return on_ui(move |app| {
+            if app.session.get() == id {
+                app.show_inventory(view);
+            }
+        }),
         Event::Overlay(text) => {
             if text.is_blank() {
                 return;
@@ -393,6 +494,11 @@ fn forward(id: u64, event: Event) {
                 }
             });
         }
+        Event::PremiumRequired => return on_ui(move |app| {
+            if app.session.get() == id {
+                app.ask_for_microsoft();
+            }
+        }),
         Event::Chat(text) => text.to_markdown(),
         Event::Info(text) => Text::colored(&text, INFO).to_markdown(),
         Event::Error(text) => Text::colored(&text, BAD).to_markdown(),
@@ -433,6 +539,9 @@ fn main() -> Result<(), slint::PlatformError> {
         sent_at: Cell::new(0),
         login_cancel: RefCell::default(),
         in_tray: Cell::new(false),
+        inventory: RefCell::default(),
+        icons: RefCell::default(),
+        release: RefCell::default(),
         ui,
     });
     APP.with(|a| a.set(app.clone()).ok());
@@ -463,6 +572,14 @@ fn main() -> Result<(), slint::PlatformError> {
         on_start_microsoft() => |a: &App| a.start_microsoft();
         on_cancel_microsoft() => |a: &App| a.cancel_microsoft();
         on_to_tray() => |a: &App| a.to_tray();
+        on_set_blocky(on) => |a: &App| {
+            a.ui.global::<Theme>().set_blocky(on);
+            a.config.borrow_mut().blocky = on;
+            a.save();
+        };
+        on_check_update() => |a: &App| a.check_update(true);
+        on_install_update() => |a: &App| a.install_update();
+        on_show_release() => |_: &App| win::open_url(update::PAGE);
         on_open_link(url) => |_: &App| win::open_url(&url);
         on_select_account(i) => |a: &App| {
             a.config.borrow_mut().selected = i as usize;
@@ -484,6 +601,7 @@ fn main() -> Result<(), slint::PlatformError> {
             a.save();
         };
     }
+    panel::wire(&app);
     app.ui.window().on_close_requested(|| {
         let _ = slint::quit_event_loop();
         slint::CloseRequestResponse::HideWindow
@@ -495,6 +613,15 @@ fn main() -> Result<(), slint::PlatformError> {
     let timer = slint::Timer::default();
     let timer_app = app.clone();
     timer.start(slint::TimerMode::Repeated, Duration::from_millis(500), move || timer_app.refresh());
+
+    app.ui.set_version(update::VERSION.into());
+    if let Ok(exe) = std::env::current_exe() {
+        std::thread::spawn(move || update::clean_up(&exe));
+    }
+    app.check_update(false);
+    let update_timer = slint::Timer::default();
+    let update_app = app.clone();
+    update_timer.start(slint::TimerMode::Repeated, UPDATE_CHECK, move || update_app.check_update(false));
 
     app.ui.show()?;
     slint::run_event_loop_until_quit()

@@ -1,7 +1,8 @@
-//! Settings file in `%APPDATA%\YukasuAFK`. Sign-in tokens and join commands (which often
-//! contain a `/login` password) are encrypted with Windows DPAPI for the current user.
+//! Settings file in `%APPDATA%\YukasuAFK`. Sign-in tokens, join commands (which often contain a
+//! `/login` password) and repeated tasks are encrypted with Windows DPAPI for the current user.
 
 use crate::auth::Tokens;
+use crate::proto::game::Task;
 use crate::win;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -46,7 +47,11 @@ pub struct Config {
     pub recent: Vec<String>,
     pub reconnect: bool,
     pub anti_afk: bool,
+    /// Stone buttons and pixel borders instead of the blue look.
+    pub blocky: bool,
     join_commands: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tasks: Option<String>,
 }
 
 impl Default for Config {
@@ -59,7 +64,9 @@ impl Default for Config {
             recent: Vec::new(),
             reconnect: true,
             anti_afk: false,
+            blocky: false,
             join_commands: None,
+            tasks: None,
         }
     }
 }
@@ -96,8 +103,21 @@ impl Config {
         self.join_commands = if text.trim().is_empty() { None } else { protect(text.as_bytes()) };
     }
 
-    /// Adds the account, or replaces the stored one, and selects it.
+    pub fn tasks(&self) -> Vec<Task> {
+        let bytes = self.tasks.as_deref().and_then(unprotect);
+        bytes.and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
+    pub fn set_tasks(&mut self, tasks: &[Task]) {
+        self.tasks = if tasks.is_empty() { None } else { protect(&serde_json::to_vec(tasks).unwrap_or_default()) };
+    }
+
+    /// Adds the account, or replaces the stored one, and selects it. A Microsoft account also
+    /// takes the place of an offline entry with the same name.
     pub fn upsert(&mut self, account: SavedAccount) {
+        if account.uuid.is_some() {
+            self.accounts.retain(|a| a.uuid.is_some() || !a.name.eq_ignore_ascii_case(&account.name));
+        }
         self.selected = match self.accounts.iter().position(|a| a.same_as(&account)) {
             Some(i) => {
                 self.accounts[i] = account;
@@ -140,6 +160,7 @@ fn unprotect(hex: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::proto::game::Action;
 
     #[test]
     fn secrets_round_trip_and_are_not_plain() {
@@ -154,6 +175,12 @@ mod tests {
         config.set_join_commands("/login gizli");
         assert!(!serde_json::to_string(&config).unwrap().contains("gizli"));
         assert_eq!(config.join_commands(), "/login gizli");
+
+        let tasks = [Task { action: Action::Say("/satgizli".into()), every: 30, on: true }];
+        config.set_tasks(&tasks);
+        let json = serde_json::to_string(&config).unwrap();
+        assert!(!json.contains("satgizli"));
+        assert_eq!(serde_json::from_str::<Config>(&json).unwrap().tasks(), tasks);
     }
 
     #[test]
@@ -169,6 +196,21 @@ mod tests {
         assert_eq!(c.accounts[c.selected].name, "Bbb");
         c.remove(0);
         assert_eq!((c.accounts.len(), c.selected), (0, 0));
+    }
+
+    #[test]
+    fn microsoft_login_replaces_the_offline_twin() {
+        let tokens = Tokens { refresh: "r".into(), access: "a".into(), expires: 5 };
+        let mut c = Config::default();
+        for name in ["Shadow", "Baska"] {
+            c.upsert(SavedAccount::offline(name));
+        }
+        c.upsert(SavedAccount::microsoft("shadow", 7, &tokens));
+        assert_eq!(c.accounts.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Baska", "shadow"]);
+        assert_eq!(c.selected, 1);
+        // Another offline name never touches Microsoft accounts.
+        c.upsert(SavedAccount::offline("Shadow"));
+        assert_eq!(c.accounts.len(), 3);
     }
 
     #[test]

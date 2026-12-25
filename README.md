@@ -6,7 +6,7 @@ Minecraft'ı açmadan sunucuda AFK kalmanı sağlayan, küçük bir Windows uygu
 
 ## Neden hafif?
 
-Dünyayı çizmez, parçaları (chunk) açmadan atar ve ekran kartını kullanmaz. Pencere açıkken ve sunucuya bağlıyken Görev Yöneticisi'nde yaklaşık 8 MB bellek kullanır. "Tepsiye küçült" dersen bu daha da düşer.
+Dünyayı çizmez ve ekran kartını kullanmaz. Çevredeki bloklardan yalnızca "üstüne basılır mı, içinden geçilir mi" bilgisini tutar. Pencere açıkken ve sunucuya bağlıyken Görev Yöneticisi'nde sunucuya göre 8-13 MB bellek kullanır. "Tepsiye küçült" dersen bu 2 MB'ın altına iner.
 
 ## Özellikler
 
@@ -16,8 +16,33 @@ Dünyayı çizmez, parçaları (chunk) açmadan atar ve ekran kartını kullanma
 - Kopunca ya da atılınca otomatik yeniden bağlanma
 - Girişte sırayla gönderilen komutlar (`/login`, `/warp afk` gibi)
 - Ölünce otomatik yeniden doğma
+- Oyundaki gibi hareket: vurulunca savrulur, düşer, duvara çarpar, suda sürüklenir
+- Kontrol paneli: kuş bakışı küçük harita, yürüme, etrafa bakma, vurma, envanteri görme ve eşya atma
+- Otomatik komutlar: "30 saniyede bir vur" ya da "5 dakikada bir /sat yaz" gibi
+- Sol ya da sağ tıka basılı tutma: blok kırar, yemek yer, olta atar, blok koyar
+- Envanterde eşyaların oyundaki resimleri
+- Uygulamanın içinden güncelleme
+- İki görünüm: mavi ya da Minecraft tarzı
 - İsteğe bağlı hareketsiz kalma koruması
 - Sistem tepsisinde çalışma
+
+## Kontrol paneli
+
+![Kontrol sekmesi](docs/kontrol.png)
+
+**Kontrol** sekmesinde harita, baktığın yön yukarıda olacak şekilde çevreni gösterir: açık gri duvar, koyu mavi zemin, kırmızı nokta canlı, sarı nokta oyuncu. Düğmelere basılı tutarak ya da W A S D, boşluk ve ok tuşlarıyla yürür, dönersin. Envanterde bir eşyaya tıklayınca bilgisini görür, yere atar ya da eline alırsın.
+
+**Otomatik** sekmesinde bir iş ve kaç saniyede bir yapılacağını seçersin. "Vur", nişandaki 3 bloktan yakın canlıya vurur; önce Kontrol sekmesinden ona doğru dön.
+
+- **Sol tıka basılı tut**, baktığın bloğu elindeki aletin oyundaki hızıyla kırar ve sıradakine geçer. Canlıya yalnızca bir kez vurur; sürekli vurmak için "Vur"u kullan.
+- **Sağ tıka basılı tut**, elindekini saniyede 5 kez kullanır. Kapatınca tuşu bırakmış olursun, yani gerilmiş yay ok atar.
+- Sunucu bir menü açarsa menü kapanana kadar ikisi de bekler.
+
+Eşya resimleri bilgisayarında kurulu Minecraft'tan okunur (resmi başlatıcı, ParrotModL, Modrinth, Prism ya da CurseForge). Kurulu oyun yoksa eşyaların adı görünür.
+
+Sağ üstten **Minecraft** görünümünü seçebilirsin:
+
+![Minecraft görünümü](docs/minecraft.png)
 
 ## Kullanım
 
@@ -25,21 +50,28 @@ Dünyayı çizmez, parçaları (chunk) açmadan atar ve ekran kartını kullanma
 2. **Hesap ekle**'ye bas, Microsoft ile gir ya da offline bir isim yaz.
 3. Sunucu adresini yaz ve **Bağlan**'a bas.
 
+Yeni sürüm çıkınca uygulama haber verir. **Güncelle**'ye basınca dosyayı GitHub'dan indirir, GitHub'ın verdiği SHA-256 özetiyle karşılaştırır ve yeniden açılır. Sen basmadan hiçbir şey değişmez. Sol üstteki sürüm numarasına basarak elle de bakabilirsin. 0.1.0'da bu özellik yok, o sürümden bir kez elle geçmek gerekir.
+
 Exe imzalı olmadığı için Windows SmartScreen ilk açılışta uyarı gösterebilir.
 
-Hareketsiz kalma korumasını yalnızca buna izin veren sunucularda kullan. AFK istemcilerini yasaklayan sunucular da var, önce kurallarına bak.
+Hareketsiz kalma korumasını ve otomatik komutları yalnızca buna izin veren sunucularda kullan. AFK istemcilerini yasaklayan sunucular da var, önce kurallarına bak.
 
 ## Hesabın ve gizlilik
 
 - Parolanı uygulamaya yazmazsın. Giriş, microsoft.com üzerinde bir kodla yapılır.
-- Oturum anahtarları ve giriş komutları `%APPDATA%\YukasuAFK\config.json` içinde, Windows'un kullanıcı hesabına bağlı şifrelemesiyle (DPAPI) saklanır.
-- Uygulama yalnızca Microsoft/Xbox/Mojang giriş servislerine ve yazdığın sunucuya bağlanır.
+- Oturum anahtarları, giriş komutları ve otomatik komutlar `%APPDATA%\YukasuAFK\config.json` içinde, Windows'un kullanıcı hesabına bağlı şifrelemesiyle (DPAPI) saklanır.
+- Uygulama yalnızca Microsoft/Xbox/Mojang giriş servislerine, yazdığın sunucuya ve yeni sürüm için GitHub'a bağlanır.
 
 ## Bilinen sınırlar
 
-- Karakter yürümez ve düşmez. Havada bir noktaya ışınlanırsan orada kalır, bazı sunucular bunu uçma sayıp atabilir.
+- Karakter koşmaz, eğilmez, uçmaz; başka oyuncular onu iterek yerinden oynatamaz.
+- Ekin ve şeker kamışı gibi içinden geçilen bloklar kırılamaz.
+- 1.20.5 ve 1.20.6'da Verimlilik büyüsü hesaba katılmaz, blok daha yavaş kırılır.
+- Sunucunun kaynak paketindeki özel eşya resimleri görünmez.
+- Eşya adları İngilizcedir (sunucunun verdiği özel adlar olduğu gibi görünür).
+- 1.12 ve öncesinde çit ve cam gibi birbirine bağlanan bloklarda çarpışma yaklaşıktır.
 - Menü (sandık) tıklaması yok. Sunucu seçimini yalnızca menüyle yapan yerlerde komut gerekir.
-- 26.3 için paket numaraları oyunun kendisinden alındı ama henüz canlı bir 26.3 sunucusunda denenmedi.
+- Girişte istemcini denetleyen bazı sunucular almayabilir. Uygulama tabela sorularına cevap verir ama kendini normal oyun gibi göstermez.
 - Yalnızca 1.19 - 1.19.2 kabul eden sunucular desteklenmez.
 - Sunucunun kaynak paketi ve davranış kuralları ekranı otomatik kabul edilir; kaynak paketi indirilmez.
 
@@ -59,7 +91,7 @@ cargo build --example headless
 node tools/mock_server.js
 ```
 
-`tools/mock_server.js`, istemciyi 1.8 - 26.1 arasındaki 29 protokolde taklit bir sunucuya bağlar. Paket tanımlarını [minecraft-data](https://github.com/PrismarineJS/minecraft-data)'dan okur.
+`tools/mock_server.js`, istemciyi 1.8 - 26.1 arasındaki 29 protokolde taklit bir sunucuya bağlar; sohbeti, haritayı, savrulmayı, yürümeyi, vurmayı, basılı tutmayı ve eşya atmayı dener. `tools/GameCheck.java` ile `examples/game_check.rs` ise karakterin hareketini 26.2 ve 26.3'ün kendi motoruyla karşılaştırır. Paket tanımlarını [minecraft-data](https://github.com/PrismarineJS/minecraft-data)'dan okur.
 
 ## Lisans
 

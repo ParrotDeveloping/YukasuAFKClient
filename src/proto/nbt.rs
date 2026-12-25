@@ -25,6 +25,67 @@ pub fn read_named(r: &mut Reader) -> Res<Value> {
     }
 }
 
+/// Steps over a value without building it.
+pub fn skip_unnamed(r: &mut Reader) -> Res<()> {
+    match r.u8()? {
+        0 => Ok(()),
+        tag => skip(r, tag, 0),
+    }
+}
+
+pub fn skip_named(r: &mut Reader) -> Res<()> {
+    match r.u8()? {
+        0 => Ok(()),
+        tag => {
+            skip_string(r)?;
+            skip(r, tag, 0)
+        }
+    }
+}
+
+fn skip_string(r: &mut Reader) -> Res<()> {
+    let len = r.u16()? as usize;
+    r.bytes(len).map(drop)
+}
+
+fn skip(r: &mut Reader, tag: u8, depth: u32) -> Res<()> {
+    if depth > MAX_DEPTH {
+        return Err(Short);
+    }
+    // Bytes per element, for the types whose size does not depend on their content.
+    let size = |tag| [0, 1, 2, 4, 8, 4, 8].get(tag as usize).copied().filter(|n| *n > 0);
+    if let Some(n) = size(tag) {
+        return r.bytes(n).map(drop);
+    }
+    let mut array = |n: usize| {
+        let len = r.i32()?.max(0) as usize;
+        r.bytes(len.saturating_mul(n)).map(drop)
+    };
+    match tag {
+        7 => array(1),
+        11 => array(4),
+        12 => array(8),
+        8 => skip_string(r),
+        9 => {
+            let inner = r.u8()?;
+            let len = r.i32()?.max(0);
+            if inner == 0 && len > 0 {
+                return Err(Short);
+            }
+            (0..len).try_for_each(|_| skip(r, inner, depth + 1))
+        }
+        10 => loop {
+            let inner = r.u8()?;
+            if inner == 0 {
+                return Ok(());
+            }
+            skip_string(r)?;
+            skip(r, inner, depth + 1)?;
+        },
+        _ => Err(Short),
+    }
+}
+
 fn string(r: &mut Reader) -> Res<String> {
     let len = r.u16()? as usize;
     Ok(decode_mutf8(r.bytes(len)?))
@@ -115,6 +176,9 @@ mod tests {
         ];
         let v = read_unnamed(&mut Reader::new(&data)).unwrap();
         assert_eq!(v, serde_json::json!({"text": "hi", "extra": ["a"], "bold": 1}));
+        let mut r = Reader::new(&data);
+        skip_unnamed(&mut r).unwrap();
+        assert!(r.rest().is_empty());
     }
 
     #[test]

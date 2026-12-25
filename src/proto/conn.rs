@@ -1,6 +1,7 @@
 //! TCP connection with Minecraft framing, zlib compression and AES/CFB8 encryption.
 
 use super::buf::{Reader, Writer, push_varint};
+use crate::win;
 use aes::Aes128;
 use aes::cipher::{BlockCipherEncrypt, KeyInit};
 use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress};
@@ -90,7 +91,10 @@ impl Conn {
 
     /// Waits up to `timeout` for data and buffers it. `Ok(false)` means nothing arrived.
     pub fn fill(&mut self, timeout: Duration) -> io::Result<bool> {
-        self.stream.set_read_timeout(Some(timeout))?;
+        // Not a read timeout: Windows may lose data when it cancels a read that is just finishing.
+        if !win::wait_readable(&self.stream, timeout)? {
+            return Ok(false);
+        }
         let mut chunk = [0u8; 16 << 10];
         match self.stream.read(&mut chunk) {
             Ok(0) => Err(io::Error::new(ErrorKind::UnexpectedEof, "sunucu bağlantıyı kapattı")),
@@ -102,9 +106,7 @@ impl Conn {
                 self.bytes_in += n as u64;
                 Ok(true)
             }
-            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted) => {
-                Ok(false)
-            }
+            Err(e) if e.kind() == ErrorKind::Interrupted => Ok(false),
             Err(e) => Err(e),
         }
     }
@@ -229,6 +231,21 @@ mod tests {
         let mut dec = Cfb8 { iv, ..Cfb8::new(&key) };
         dec.apply(&mut data, true);
         assert_eq!(data, plain);
+    }
+
+    #[test]
+    fn waiting_ends_with_data_or_time() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut conn = Conn::open("127.0.0.1", server.local_addr().unwrap().port()).unwrap();
+        let (mut peer, _) = server.accept().unwrap();
+        for _ in 0..3 {
+            assert!(!conn.fill(Duration::from_millis(5)).unwrap());
+        }
+        peer.write_all(&[2, 9, 7]).unwrap();
+        assert!(conn.fill(Duration::from_secs(5)).unwrap());
+        assert_eq!(conn.next(|_| true).unwrap(), Some((9, vec![7])));
+        drop(peer);
+        assert!(conn.fill(Duration::from_secs(5)).is_err());
     }
 
     #[test]

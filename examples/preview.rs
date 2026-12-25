@@ -1,13 +1,18 @@
 //! Draws the interface with sample data and saves screenshots, without any server or account:
 //! `cargo run --example preview -- <klasör>`. Also walks through hiding to the tray and back.
 
-use slint::{ComponentHandle, ModelRc, StyledText, Timer, VecModel};
+use slint::{Color, ComponentHandle, Image, ModelRc, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer, StyledText, Timer, VecModel};
 use std::io::Write;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
+use yukasu_afk::proto::data::Data;
+use yukasu_afk::proto::entities::Entities;
+use yukasu_afk::proto::map;
+use yukasu_afk::proto::physics::Body;
 use yukasu_afk::proto::text::Text;
-use yukasu_afk::{fonts, win};
+use yukasu_afk::proto::world::World;
+use yukasu_afk::{fonts, icons, win};
 
 slint::include_modules!();
 
@@ -32,6 +37,61 @@ fn save_png(ui: &AppWindow, path: PathBuf) {
     }
     std::fs::write(&path, png).unwrap();
     println!("{} ({w}x{h})", path.display());
+}
+
+/// A platform with walls, a pool and a ledge, seen through the real map code.
+fn sample_map() -> Image {
+    let mut world = World::new(777, Rc::new(Data::load(777).unwrap()));
+    for (x, z) in (0..16).map(|i| (i % 4 - 2, i / 4 - 2)) {
+        world.load_empty(x, z);
+    }
+    const STONE: i32 = 1;
+    for (x, z) in (0..32 * 32).map(|i| (i % 32 - 16, i / 32 - 16)) {
+        let ring = x * x + z * z;
+        if ring < 196 {
+            world.set_state([x, 63, z], STONE);
+        }
+        if (100..121).contains(&ring) && x > -4 {
+            world.set_state([x, 64, z], STONE);
+            world.set_state([x, 65, z], STONE);
+        }
+        if (x + 6).pow(2) + (z - 5).pow(2) < 8 {
+            world.set_state([x, 63, z], 86);
+            world.set_state([x, 62, z], STONE);
+        }
+        if (4..7).contains(&x) && z < -3 && z > -7 {
+            world.set_state([x, 64, z], STONE);
+        }
+    }
+    let mut body = Body::new(777);
+    (body.pos, body.yaw) = ([0.5, 64.0, 0.5], 20.0);
+    let pixels = map::draw(&world, &body, &Entities::default());
+    Image::from_rgb8(SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(&pixels, map::SIZE as u32, map::SIZE as u32))
+}
+
+fn slots(range: std::ops::Range<i32>, items: &[(i32, &str, i32, u32)]) -> ModelRc<SlotCell> {
+    // The renamed item is a sword.
+    let kinds: Vec<String> = items.iter().map(|i| i.1.replace("Ateş Kılıcı", "Diamond Sword")).collect();
+    let icons = icons::draw_all(&kinds).unwrap_or_else(|| vec![None; kinds.len()]);
+    let size = icons::SIZE as u32;
+    let cell = |slot| {
+        let item = items.iter().find(|i| i.0 == slot);
+        let icon = items.iter().zip(&icons).find(|(i, _)| i.0 == slot).and_then(|(_, icon)| icon.as_ref());
+        let image = |pixels: &icons::Icon| {
+            Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(pixels.as_flattened(), size, size))
+        };
+        SlotCell {
+            slot,
+            label: item.map_or("", |i| i.1).into(),
+            count: item.map_or(0, |i| i.2),
+            tint: Color::from_argb_encoded(0xff00_0000 | item.map_or(0, |i| i.3)),
+            has_icon: icon.is_some(),
+            icon: icon.map(image).unwrap_or_default(),
+            filled: item.is_some(),
+            held: slot == 36,
+        }
+    };
+    ModelRc::new(VecModel::from_iter(range.map(cell)))
 }
 
 fn main() {
@@ -76,6 +136,35 @@ fn main() {
     ui.set_health("20".into());
     ui.set_food("20".into());
     ui.set_memory("8 MB".into());
+    ui.set_map(sample_map());
+    ui.set_place("X -12345,5  Y -64,0  Z 29999,5".into());
+    ui.set_facing("güneydoğu yönü".into());
+    ui.set_target("Nişanda: Zombie, 2,2 blok".into());
+    ui.set_target_near(true);
+    let items = [
+        (5, "Netherite Helmet", 1, 0x8a7480), (6, "Diamond Chestplate", 1, 0x4ee0d8), (9, "Oak Log", 64, 0x8c6a42), (10, "Oak Log", 23, 0x8c6a42),
+        (13, "Emerald", 12, 0x3ddc84), (20, "Shulker Box", 1, 0xa377c4), (27, "Cobblestone", 64, 0x8a8f98), (36, "Ateş Kılıcı", 1, 0x4ee0d8),
+        (37, "Golden Apple", 8, 0xf5c542), (39, "Ender Pearl", 16, 0x2f9e8f), (44, "Steak", 31, 0x4d9fff),
+    ];
+    ui.set_armor(slots(5..10, &items[..2]));
+    ui.set_main_slots(slots(9..36, &items));
+    ui.set_hotbar(slots(36..45, &items));
+    ui.set_inventory_note("9 / 36 yuva dolu".into());
+    ui.set_chosen_slot(36);
+    ui.set_has_item(true);
+    ui.set_item_name(line("", "§b§lAteş Kılıcı").body);
+    ui.set_item_info("Diamond Sword, 1 adet".into());
+    ui.set_item_lore(ModelRc::new(VecModel::from(vec![line("", "§7Etkinlik ödülü").body, line("", "§6★ Nadir").body])));
+    ui.set_task_actions(ModelRc::new(VecModel::from(vec!["Sol tıka basılı tut".into(), "Vur (sol tık)".into(), "Mesaj gönder".into()])));
+    ui.set_tasks(ModelRc::new(VecModel::from(vec![
+        TaskRow { title: "Sağ tıka basılı tut".into(), hint: "Elindekini sürekli kullanır".into(), on: false },
+        TaskRow { title: "Vur (sol tık)".into(), hint: "30 saniyede bir".into(), on: true },
+        TaskRow { title: "/sat hepsi".into(), hint: "5 dakikada bir".into(), on: true },
+        TaskRow { title: "Zıpla".into(), hint: "1 dakikada bir".into(), on: false },
+    ])));
+    ui.set_tasks_on(2);
+    ui.set_held_actions(1);
+    ui.set_version(env!("CARGO_PKG_VERSION").into());
     ui.show().unwrap();
 
     let step = Rc::new(std::cell::Cell::new(0));
@@ -87,28 +176,57 @@ fn main() {
         match step.get() {
             1 => {
                 save_png(&ui, out.join("sohbet.png"));
+                ui.set_new_version("9.9.9".into());
                 ui.set_dialog(Dialog::JoinCommands);
             }
             2 => {
                 save_png(&ui, out.join("komutlar.png"));
+                ui.set_dialog(Dialog::None);
                 ui.set_login_code("ABCD1234".into());
                 ui.set_login_url("https://www.microsoft.com/link".into());
                 ui.set_dialog(Dialog::Microsoft);
             }
             3 => {
                 save_png(&ui, out.join("microsoft.png"));
+                ui.set_new_version("".into());
                 ui.set_dialog(Dialog::None);
+                ui.set_page(Page::Control);
+            }
+            4 => {
+                save_png(&ui, out.join("kontrol.png"));
+                ui.set_page(Page::Tasks);
+            }
+            5 => {
+                save_png(&ui, out.join("otomatik.png"));
+                ui.global::<Theme>().set_blocky(true);
+            }
+            6 => {
+                save_png(&ui, out.join("mc-otomatik.png"));
+                ui.set_page(Page::Control);
+            }
+            7 => {
+                save_png(&ui, out.join("mc-kontrol.png"));
+                ui.set_page(Page::Chat);
+            }
+            8 => {
+                save_png(&ui, out.join("mc-sohbet.png"));
+                ui.set_dialog(Dialog::AddAccount);
+            }
+            9 => {
+                save_png(&ui, out.join("mc-hesap.png"));
+                ui.set_dialog(Dialog::None);
+                ui.global::<Theme>().set_blocky(false);
                 println!("pencere açık: {} KB", win::memory_in_use() / 1024);
                 tray.show().unwrap();
                 ui.hide().unwrap();
             }
-            4 => win::trim_memory(),
-            6 => {
+            10 => win::trim_memory(),
+            12 => {
                 println!("tepside: {} KB, görünür: {}", win::memory_in_use() / 1024, ui.window().is_visible());
                 ui.show().unwrap();
                 tray.hide().unwrap();
             }
-            8 => {
+            14 => {
                 println!("geri geldi: görünür: {}", ui.window().is_visible());
                 save_png(&ui, out.join("geri.png"));
                 slint::quit_event_loop().unwrap();
