@@ -6068,7 +6068,7 @@ dependencies = [
 
 [[package]]
 name = "yukasu-afk"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "aes",
  "flate2",

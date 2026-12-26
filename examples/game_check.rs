@@ -2,7 +2,7 @@
 //! üretir: `cargo run --example game_check -- <kayıt klasörü> <protokol>`.
 
 use serde_json::Value;
-use std::rc::Rc;
+use std::sync::Arc;
 use yukasu_afk::proto::buf::Reader;
 use yukasu_afk::proto::data::Data;
 use yukasu_afk::proto::items::read_item;
@@ -33,7 +33,7 @@ fn items(lines: &str, data: &Data, protocol: i32) {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let protocol: i32 = args[2].parse().unwrap();
-    let data = Rc::new(Data::load(protocol).unwrap());
+    let data = Arc::new(Data::load(protocol).unwrap());
     items(&std::fs::read_to_string(format!("{}/items.txt", args[1])).unwrap(), &data, protocol);
     let (mut scenes, mut exact, mut ticks, mut worst) = (0, 0, 0, 0.0);
     for (n, line) in std::fs::read_to_string(format!("{}/physics.txt", args[1])).unwrap().lines().enumerate() {

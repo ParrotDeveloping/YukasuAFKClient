@@ -1,9 +1,10 @@
 //! The control panel and the page with repeated actions: turns session events into what the
 //! screen shows, and clicks into commands.
 
-use super::{App, Page, SlotCell, TaskRow, model, on_ui, styled};
+use super::{App, AppWindow, Page, SlotCell, TaskRow, model, on_ui, styled};
 use slint::{Color, Image, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer, StyledText};
 use std::collections::HashSet;
+use std::rc::Rc;
 use yukasu_afk::icons;
 use yukasu_afk::proto::game::{Action, InventoryView, ItemView, Status, Task};
 use yukasu_afk::proto::items::HOTBAR;
@@ -36,13 +37,12 @@ impl App {
         self.watch();
     }
 
-    /// Asks the session for panel updates only while someone can see them.
+    /// Asks for panel updates only from the player someone can see.
     pub fn watch(&self) {
-        self.command(Command::Watch(self.is_watching()));
-    }
-
-    pub fn is_watching(&self) -> bool {
-        self.ui.get_page() == Page::Control && !self.in_tray.get()
+        let (visible, shown) = (self.ui.get_page() == Page::Control && !self.in_tray.get(), self.player());
+        for player in &*self.players.borrow() {
+            player.watch(visible && Rc::ptr_eq(player, &shown));
+        }
     }
 
     pub fn walk(&self, forward: i32, strafe: i32, jump: bool) {
@@ -89,7 +89,11 @@ impl App {
 
     pub fn clear_panel(&self) {
         self.inventory.take();
+        self.ui.set_map(Image::default());
         self.ui.set_notice("".into());
+        for clear in [AppWindow::set_place, AppWindow::set_facing, AppWindow::set_target] {
+            clear(&self.ui, "".into());
+        }
         self.draw_inventory();
     }
 
@@ -169,7 +173,7 @@ impl App {
     // ---------------------------------------------------------------- tasks
 
     pub fn show_tasks(&self) {
-        let tasks = self.config.borrow().tasks();
+        let tasks = self.config.borrow().setup().tasks();
         let row = |t: &Task| TaskRow { title: title(&t.action).into(), hint: rhythm(t).into(), on: t.on };
         self.ui.set_tasks(model(tasks.iter().map(row)));
         self.ui.set_tasks_on(tasks.iter().filter(|t| t.on).count() as i32);
@@ -178,9 +182,9 @@ impl App {
     }
 
     pub fn change_tasks(&self, change: impl FnOnce(&mut Vec<Task>)) {
-        let mut tasks = self.config.borrow().tasks();
+        let mut tasks = self.config.borrow().setup().tasks();
         change(&mut tasks);
-        self.config.borrow_mut().set_tasks(&tasks);
+        self.config.borrow_mut().setup_mut().set_tasks(&tasks);
         self.command(Command::Tasks(tasks));
         self.save();
         self.show_tasks();
@@ -268,7 +272,7 @@ fn tint(kind: &str) -> Color {
 }
 
 /// Connects the pages' callbacks. Everything else of the window is wired in `main`.
-pub fn wire(app: &std::rc::Rc<App>) {
+pub fn wire(app: &Rc<App>) {
     macro_rules! on {
         ($($on:ident($($arg:ident),*) => $body:expr;)*) => {
             $({

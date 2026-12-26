@@ -5,6 +5,7 @@ use slint::{Color, ComponentHandle, Image, ModelRc, Rgb8Pixel, Rgba8Pixel, Share
 use std::io::Write;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 use yukasu_afk::proto::data::Data;
 use yukasu_afk::proto::entities::Entities;
@@ -41,7 +42,7 @@ fn save_png(ui: &AppWindow, path: PathBuf) {
 
 /// A platform with walls, a pool and a ledge, seen through the real map code.
 fn sample_map() -> Image {
-    let mut world = World::new(777, Rc::new(Data::load(777).unwrap()));
+    let mut world = World::new(777, Arc::new(Data::load(777).unwrap()));
     for (x, z) in (0..16).map(|i| (i % 4 - 2, i / 4 - 2)) {
         world.load_empty(x, z);
     }
@@ -119,9 +120,12 @@ fn main() {
     ];
     ui.set_chat_count(chat.len() as i32);
     ui.set_chat(ModelRc::new(VecModel::from(chat.to_vec())));
+    let row = |name: &str, microsoft, status, server: &str| AccountRow { name: name.into(), microsoft, status, server: server.into() };
     ui.set_accounts(ModelRc::new(VecModel::from(vec![
-        AccountRow { name: "Yukasu".into(), microsoft: true },
-        AccountRow { name: "Deneme_01".into(), microsoft: false },
+        row("Yukasu", true, Status::Online, "play.ornek.com"),
+        row("Deneme_01", false, Status::Online, "afk.ornek.com"),
+        row("Madenci", true, Status::Waiting, "play.ornek.com"),
+        row("Yedek_Hesap", false, Status::Idle, ""),
     ])));
     ui.set_versions(ModelRc::new(VecModel::from(vec!["Otomatik".into()])));
     ui.set_server("play.ornek.com".into());
@@ -198,35 +202,30 @@ fn main() {
             }
             5 => {
                 save_png(&ui, out.join("otomatik.png"));
-                ui.global::<Theme>().set_blocky(true);
+                ui.set_page(Page::Chat);
+                ui.set_status(Status::Idle);
+                ui.set_selected_account(3);
+                ui.set_recent(ModelRc::new(VecModel::from(["play.ornek.com", "afk.ornek.com", "oyna.ornek.net"].map(Into::into).to_vec())));
+                ui.window().set_size(slint::LogicalSize::new(1000.0, 640.0));
             }
             6 => {
-                save_png(&ui, out.join("mc-otomatik.png"));
-                ui.set_page(Page::Control);
-            }
-            7 => {
-                save_png(&ui, out.join("mc-kontrol.png"));
-                ui.set_page(Page::Chat);
-            }
-            8 => {
-                save_png(&ui, out.join("mc-sohbet.png"));
+                save_png(&ui, out.join("kucuk.png"));
                 ui.set_dialog(Dialog::AddAccount);
             }
-            9 => {
-                save_png(&ui, out.join("mc-hesap.png"));
+            7 => {
+                save_png(&ui, out.join("hesap.png"));
                 ui.set_dialog(Dialog::None);
-                ui.global::<Theme>().set_blocky(false);
                 println!("pencere açık: {} KB", win::memory_in_use() / 1024);
                 tray.show().unwrap();
                 ui.hide().unwrap();
             }
-            10 => win::trim_memory(),
-            12 => {
+            8 => win::trim_memory(),
+            10 => {
                 println!("tepside: {} KB, görünür: {}", win::memory_in_use() / 1024, ui.window().is_visible());
                 ui.show().unwrap();
                 tray.hide().unwrap();
             }
-            14 => {
+            12 => {
                 println!("geri geldi: görünür: {}", ui.window().is_visible());
                 save_png(&ui, out.join("geri.png"));
                 slint::quit_event_loop().unwrap();

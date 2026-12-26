@@ -2,7 +2,7 @@
 // page with repeated actions.
 
 import { ComboBox, ScrollView } from "std-widgets.slint";
-import { Theme, Btn, ButtonKind, Field, Toggle, Label, Bevel, Stone } from "widgets.slint";
+import { Theme, Btn, ButtonKind, Field, Toggle } from "widgets.slint";
 
 export struct SlotCell { slot: int, label: string, count: int, tint: color, icon: image, has-icon: bool, filled: bool, held: bool }
 export struct TaskRow { title: string, hint: string, on: bool }
@@ -10,18 +10,15 @@ export struct TaskRow { title: string, hint: string, on: bool }
 component Card inherits Rectangle {
     in property <string> title;
     in property <string> note;
-    background: Theme.panel;
+    background: Theme.side;
     border-radius: Theme.big-radius;
-    border-width: Theme.blocky ? 1px : 0px;
-    border-color: #000000;
-    if Theme.blocky: Bevel { x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 2px; light: #ffffff; shade: #555555; }
     VerticalLayout {
         padding: 14px;
         spacing: 10px;
         HorizontalLayout {
             spacing: 10px;
-            Text { text: root.title; color: Theme.panel-text; font-size: 14px; font-weight: 700; }
-            Text { text: root.note; color: Theme.panel-muted; font-size: 11px; horizontal-stretch: 1; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
+            Text { text: root.title; color: Theme.text; font-size: 14px; font-weight: 700; }
+            Text { text: root.note; color: Theme.muted; font-size: 11px; horizontal-stretch: 1; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
         }
         @children
     }
@@ -39,15 +36,14 @@ component Hold inherits Rectangle {
     // Three in a row are as wide as the map above them.
     width: 60px;
     border-radius: Theme.radius;
-    border-width: Theme.blocky ? 0px : 1px;
+    border-width: 1px;
     border-color: held || lit ? Theme.accent : Theme.line;
     background: held || lit ? Theme.accent.with-alpha(0.25) : touch.has-hover && enabled ? Theme.hover : Theme.card;
     accessible-role: button;
     accessible-label: root.label;
     accessible-enabled: root.enabled;
     accessible-action-default => { root.tapped(); }
-    if Theme.blocky: Stone { enabled: root.enabled; lit: root.held || root.lit || touch.has-hover; pressed: root.held || root.lit; }
-    Text { text: root.text; color: !root.enabled ? Theme.muted : Theme.blocky && touch.has-hover ? #ffffa0 : Theme.text; font-size: 13px; font-weight: 600; }
+    Text { text: root.text; color: root.enabled ? Theme.text : Theme.muted; font-size: 13px; font-weight: 600; }
     touch := TouchArea {
         enabled: root.enabled;
         mouse-cursor: pointer;
@@ -64,15 +60,13 @@ component Slot inherits Rectangle {
     callback clicked;
     width: 43px;
     height: 43px;
-    border-radius: Theme.blocky ? 0px : 6px;
-    background: Theme.blocky ? (touch.has-hover ? #a0a0a0 : cell.filled ? #5a5a5a : #8b8b8b) : chosen ? Theme.accent.with-alpha(0.22) : cell.filled ? (touch.has-hover ? Theme.hover : Theme.card) : Theme.bg;
-    border-width: Theme.blocky ? 0px : chosen || cell.held ? 2px : 1px;
+    border-radius: 6px;
+    background: chosen ? Theme.accent.with-alpha(0.22) : cell.filled ? (touch.has-hover ? Theme.hover : Theme.card) : Theme.bg;
+    border-width: chosen || cell.held ? 2px : 1px;
     border-color: chosen ? Theme.accent : cell.held ? Theme.text : Theme.line;
     accessible-role: button;
     accessible-label: cell.filled ? cell.label + " " + cell.count : "Boş yuva";
     accessible-action-default => { root.clicked(); }
-    if Theme.blocky: Bevel { light: #373737; shade: #ffffff; }
-    if Theme.blocky && (root.cell.held || root.chosen): Rectangle { border-width: 2px; border-color: root.chosen ? #ffff70 : #111111; }
     if cell.filled: Rectangle {
         clip: true;
         if cell.has-icon: Image { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; width: 32px; height: 32px; source: cell.icon; image-rendering: pixelated; }
@@ -179,9 +173,7 @@ export component ControlPage inherits Rectangle {
                             width: 192px;
                             height: 192px;
                             border-radius: Theme.radius;
-                            background: Theme.blocky ? #000000 : Theme.bg;
-                            border-width: Theme.blocky ? 2px : 0px;
-                            border-color: #373737;
+                            background: Theme.bg;
                             clip: true;
                             Image { source: root.map; width: 100%; height: 100%; image-rendering: pixelated; visible: root.online; }
                             if !root.online: Text { text: "Harita, sunucuya\ngirince görünür"; color: Theme.muted; font-size: 12px; horizontal-alignment: center; }
@@ -189,8 +181,8 @@ export component ControlPage inherits Rectangle {
                     }
                     VerticalLayout {
                         spacing: 3px;
-                        Text { text: root.online ? root.place : " "; color: Theme.panel-text; font-size: 12px; horizontal-alignment: center; overflow: elide; }
-                        Text { text: root.online ? root.target : " "; color: root.target-near ? Theme.panel-accent : Theme.panel-muted; font-size: 12px; horizontal-alignment: center; overflow: elide; }
+                        Text { text: root.online ? root.place : " "; color: Theme.text; font-size: 12px; horizontal-alignment: center; overflow: elide; }
+                        Text { text: root.online ? root.target : " "; color: root.target-near ? Theme.accent : Theme.muted; font-size: 12px; horizontal-alignment: center; overflow: elide; }
                     }
                     VerticalLayout {
                         spacing: 6px;
@@ -218,14 +210,14 @@ export component ControlPage inherits Rectangle {
                             Btn { horizontal-stretch: 1; text: "Sağ tıkla"; enabled: root.online; clicked => { root.use(); } }
                         }
                     }
-                    Text { text: "Klavye: W A S D, boşluk, ok tuşları"; color: Theme.panel-muted; font-size: 11px; horizontal-alignment: center; }
+                    Text { text: "Klavye: W A S D, boşluk, ok tuşları"; color: Theme.muted; font-size: 11px; horizontal-alignment: center; }
                 }
             }
             VerticalLayout {
                 horizontal-stretch: 1;
                 spacing: 12px;
                 if root.online && root.notice != "": Rectangle {
-                    background: Theme.blocky ? #000000a0 : Theme.accent.with-alpha(0.14);
+                    background: Theme.accent.with-alpha(0.14);
                     border-radius: Theme.radius;
                     VerticalLayout { padding: 10px; Text { text: root.notice; color: Theme.text; font-size: 12px; wrap: word-wrap; } }
                 }
@@ -237,7 +229,7 @@ export component ControlPage inherits Rectangle {
                         spacing: 3px;
                         alignment: start;
                         for cell in root.armor: Slot { cell: cell; chosen: root.chosen == cell.slot; clicked => { root.choose(cell.slot); } changed has-hover => { root.hover(cell.label, self.has-hover); } }
-                        VerticalLayout { padding-left: 8px; alignment: center; Text { text: "Zırh ve ikinci el"; color: Theme.panel-muted; font-size: 11px; } }
+                        VerticalLayout { padding-left: 8px; alignment: center; Text { text: "Zırh ve ikinci el"; color: Theme.muted; font-size: 11px; } }
                     }
                     Rectangle {
                         height: 3 * 43px + 6px;
@@ -248,10 +240,10 @@ export component ControlPage inherits Rectangle {
                         alignment: start;
                         for cell in root.hotbar: Slot { cell: cell; chosen: root.chosen == cell.slot; clicked => { root.choose(cell.slot); } changed has-hover => { root.hover(cell.label, self.has-hover); } }
                     }
-                    Rectangle { height: 1px; background: Theme.blocky ? #8b8b8b : Theme.line; }
+                    Rectangle { height: 1px; background: Theme.line; }
                     if !root.has-item: Text {
                         text: root.online ? "Bir eşyaya tıkla: bilgisini gör, yere at ya da eline al." : "Eşyaların, sunucuya girince burada görünür.";
-                        color: Theme.panel-muted;
+                        color: Theme.muted;
                         wrap: word-wrap;
                         vertical-stretch: 1;
                         vertical-alignment: top;
@@ -266,25 +258,15 @@ export component ControlPage inherits Rectangle {
                             Btn { text: "Hepsini at"; kind: ButtonKind.danger; clicked => { root.throw(root.chosen, true); } }
                             if root.chosen >= 36 && root.chosen <= 44: Btn { text: "Eline al"; clicked => { root.hold(root.chosen - 36); } }
                         }
-                        // Colored names need a dark background, like the game's own tooltips.
-                        Rectangle {
+                        ScrollView {
                             vertical-stretch: 1;
                             min-height: 70px;
-                            background: Theme.blocky ? #150a1e : transparent;
-                            border-width: Theme.blocky ? 2px : 0px;
-                            border-color: #3b1a78;
-                            ScrollView {
-                                x: Theme.blocky ? 10px : 0px;
-                                y: Theme.blocky ? 8px : 0px;
-                                width: parent.width - 2 * self.x;
-                                height: parent.height - 2 * self.y;
-                                VerticalLayout {
-                                    alignment: start;
-                                    spacing: 2px;
-                                    StyledText { text: root.item-name; default-color: Theme.text; default-font-size: 14px; }
-                                    Text { text: root.item-info; color: Theme.muted; font-size: 11px; }
-                                    for line in root.item-lore: StyledText { text: line; default-color: Theme.muted; default-font-size: 12px; }
-                                }
+                            VerticalLayout {
+                                alignment: start;
+                                spacing: 2px;
+                                StyledText { text: root.item-name; default-color: Theme.text; default-font-size: 14px; }
+                                Text { text: root.item-info; color: Theme.muted; font-size: 11px; }
+                                for line in root.item-lore: StyledText { text: line; default-color: Theme.muted; default-font-size: 12px; }
                             }
                         }
                     }
@@ -313,13 +295,9 @@ export component TasksPage inherits Rectangle {
             title: "Yeni otomatik komut";
             HorizontalLayout {
                 spacing: 8px;
-                Rectangle {
-                    width: 190px;
-                    background: Theme.blocky ? #262626 : transparent;
-                    kind := ComboBox { width: 100%; height: 100%; model: root.actions; current-index: 0; }
-                }
+                kind := ComboBox { width: 190px; model: root.actions; current-index: 0; }
                 every := Field { visible: !root.held; width: 70px; text: "30"; placeholder: "30"; accepted => { add-button.clicked(); } }
-                Text { visible: !root.held; text: "saniyede bir"; color: Theme.panel-text; vertical-alignment: center; }
+                Text { visible: !root.held; text: "saniyede bir"; color: Theme.text; vertical-alignment: center; }
                 Rectangle { horizontal-stretch: 1; }
                 add-button := Btn {
                     kind: ButtonKind.primary;
@@ -337,10 +315,10 @@ export component TasksPage inherits Rectangle {
                 placeholder: "Gönderilecek mesaj ya da /komut";
                 accepted => { add-button.clicked(); }
             }
-            if root.error != "": Text { text: root.error; color: Theme.panel-bad; wrap: word-wrap; }
+            if root.error != "": Text { text: root.error; color: Theme.bad; wrap: word-wrap; }
             Text {
                 text: "Sunucudayken kendiliğinden tekrarlanır, yeniden bağlanınca da sürer. Vur, haritada baktığın yöndeki 3 bloktan yakın canlıya vurur; yönünü Kontrol sekmesinden ayarla. Sol tıka basılı tut, baktığın bloğu kırar ve sıradakine geçer. Sağ tıka basılı tut, elindekini kullanır: yer, olta atar, blok koyar.";
-                color: Theme.panel-muted;
+                color: Theme.muted;
                 font-size: 12px;
                 wrap: word-wrap;
             }
@@ -350,7 +328,7 @@ export component TasksPage inherits Rectangle {
             vertical-stretch: 1;
             if root.tasks.length == 0: Text {
                 text: "Henüz yok. Örnek: Vur seç, 30 yaz, Ekle'ye bas.";
-                color: Theme.panel-muted;
+                color: Theme.muted;
                 vertical-stretch: 1;
                 vertical-alignment: top;
             }
@@ -361,8 +339,8 @@ export component TasksPage inherits Rectangle {
                     padding-right: 12px;
                     for task[i] in root.tasks: HorizontalLayout {
                         spacing: 12px;
-                        Toggle { horizontal-stretch: 1; min-height: 48px; on-panel: true; text: task.title; hint: task.hint; checked: task.on; toggled(on) => { root.toggled(i, on); } }
-                        VerticalLayout { alignment: center; Btn { kind: Theme.blocky ? ButtonKind.danger : ButtonKind.ghost; text: "Sil"; min-height: 30px; font-size: 12px; clicked => { root.remove(i); } } }
+                        Toggle { horizontal-stretch: 1; min-height: 48px; text: task.title; hint: task.hint; checked: task.on; toggled(on) => { root.toggled(i, on); } }
+                        VerticalLayout { alignment: center; Btn { kind: ButtonKind.ghost; text: "Sil"; min-height: 30px; font-size: 12px; clicked => { root.remove(i); } } }
                     }
                 }
             }

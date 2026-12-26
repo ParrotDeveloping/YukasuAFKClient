@@ -4,6 +4,7 @@
 use super::buf::{Reader, Res};
 use flate2::{Decompress, FlushDecompress};
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 static PACKED: &[u8] = include_bytes!("../../assets/data.bin");
 /// From `tools/gen_mining.js`.
@@ -114,6 +115,19 @@ pub struct KnownComponents {
 }
 
 impl Data {
+    /// Like `load`, but accounts playing the same version share one copy.
+    pub fn shared(protocol: i32) -> Option<Arc<Self>> {
+        static LOADED: Mutex<Vec<(i32, Weak<Data>)>> = Mutex::new(Vec::new());
+        let mut loaded = LOADED.lock().unwrap_or_else(PoisonError::into_inner);
+        loaded.retain(|(_, data)| data.strong_count() > 0);
+        if let Some(data) = loaded.iter().find(|(p, _)| *p == protocol).and_then(|(_, data)| data.upgrade()) {
+            return Some(data);
+        }
+        let data = Arc::new(Self::load(protocol)?);
+        loaded.push((protocol, Arc::downgrade(&data)));
+        Some(data)
+    }
+
     pub fn load(protocol: i32) -> Option<Self> {
         let mut data = Self::parse(&mut Reader::new(&unpack(PACKED, protocol)?)).ok()?;
         data.add_mining(&mut Reader::new(&unpack(MINING, protocol)?)).ok()?;

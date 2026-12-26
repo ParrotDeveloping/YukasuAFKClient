@@ -11,6 +11,7 @@ Dünyayı çizmez ve ekran kartını kullanmaz. Çevredeki bloklardan yalnızca 
 ## Özellikler
 
 - Microsoft (premium) hesabıyla ya da offline isimle giriş
+- Aynı anda birden fazla hesap; her birinin sunucusu, sohbeti ve komutları ayrı
 - 1.8'den 26.3'e kadar sürüm desteği; sürümü sunucudan kendisi seçer
 - Renkli sohbet, tıklanabilir bağlantılar, aksiyon çubuğu ve başlık yazıları
 - Kopunca ya da atılınca otomatik yeniden bağlanma
@@ -22,9 +23,14 @@ Dünyayı çizmez ve ekran kartını kullanmaz. Çevredeki bloklardan yalnızca 
 - Sol ya da sağ tıka basılı tutma: blok kırar, yemek yer, olta atar, blok koyar
 - Envanterde eşyaların oyundaki resimleri
 - Uygulamanın içinden güncelleme
-- İki görünüm: mavi ya da Minecraft tarzı
 - İsteğe bağlı hareketsiz kalma koruması
 - Sistem tepsisinde çalışma
+
+## Birden fazla hesap
+
+Soldaki hesap listesi sekme gibi çalışır: hangi hesaba tıklarsan pencere onu gösterir, diğerleri arkada bağlı kalır. Sunucu, sürüm, giriş komutları, otomatik komutlar ve yeniden bağlanma ayarı her hesap için ayrıdır. **Hepsini bağla** hepsini kayıtlı sunucularına sokar.
+
+Aynı sunucuya giren hesaplar 5 saniye arayla bağlanır, çünkü sunucular aynı adresten art arda gelen girişleri reddeder. Bazı sunucular bir kişinin birden fazla hesapla girmesini yasaklar, önce kurallarına bak.
 
 ## Kontrol paneli
 
@@ -40,15 +46,11 @@ Dünyayı çizmez ve ekran kartını kullanmaz. Çevredeki bloklardan yalnızca 
 
 Eşya resimleri bilgisayarında kurulu Minecraft'tan okunur (resmi başlatıcı, ParrotModL, Modrinth, Prism ya da CurseForge). Kurulu oyun yoksa eşyaların adı görünür.
 
-Sağ üstten **Minecraft** görünümünü seçebilirsin:
-
-![Minecraft görünümü](docs/minecraft.png)
-
 ## Kullanım
 
 1. [Releases](../../releases) sayfasından `yukasu-afk.exe` dosyasını indir ve çalıştır. Kurulum gerekmez.
 2. **Hesap ekle**'ye bas, Microsoft ile gir ya da offline bir isim yaz.
-3. Sunucu adresini yaz ve **Bağlan**'a bas.
+3. Sunucu adresini yaz ve **Bağlan**'a bas. Başka hesapla da girmek için 2. adımdan devam et.
 
 Yeni sürüm çıkınca uygulama haber verir. **Güncelle**'ye basınca dosyayı GitHub'dan indirir, GitHub'ın verdiği SHA-256 özetiyle karşılaştırır ve yeniden açılır. Sen basmadan hiçbir şey değişmez. Sol üstteki sürüm numarasına basarak elle de bakabilirsin. 0.1.0'da bu özellik yok, o sürümden bir kez elle geçmek gerekir.
 

@@ -15,8 +15,8 @@ use crate::auth::{self, Http, Tokens};
 use crate::dns;
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
-use std::rc::Rc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const BRAND: &str = "yukasu-afk";
@@ -27,6 +27,8 @@ const MAX_LAG: Duration = Duration::from_millis(500);
 /// Ticks between two updates of the control panel.
 const PANEL_TICKS: u32 = 4;
 const SILENCE_LIMIT: Duration = Duration::from_secs(30);
+/// Servers commonly refuse a second login from the same address within four seconds.
+const LOGIN_GAP: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug)]
 pub enum Account {
@@ -196,6 +198,24 @@ pub fn run(mut account: Account, mut opts: Options, commands: Receiver<Command>,
     emit(Event::State(State::Stopped));
 }
 
+/// Books the earliest moment at which an account of this program may join `host`.
+fn next_turn(host: &str, now: Instant) -> Instant {
+    static TURNS: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
+    let mut turns = TURNS.lock().unwrap_or_else(PoisonError::into_inner);
+    turns.retain(|(_, last)| *last + LOGIN_GAP > now);
+    let host = host.to_ascii_lowercase();
+    match turns.iter_mut().find(|(h, _)| *h == host) {
+        Some((_, last)) => {
+            *last += LOGIN_GAP;
+            *last
+        }
+        None => {
+            turns.push((host, now));
+            now
+        }
+    }
+}
+
 /// 5, 10, 20, 40... capped at two minutes.
 fn reconnect_delay(attempt: u32) -> u64 {
     (5u64 << (attempt - 1).min(5)).min(120)
@@ -279,12 +299,15 @@ impl<F: Fn(Event)> Session<'_, F> {
             None => (self.opts.host.clone(), self.opts.port),
         };
         self.refresh_account(account)?;
+        if !transferred {
+            self.take_turn(&host)?;
+        }
         let version = self.pick_version(&host, port)?;
         let (host, port) = dns::resolve(&host, port);
         let conn = Conn::open(&host, port)?;
         self.poll_stop()?;
-        let data = Data::load(version.protocol).ok_or_else(|| End::Fatal("Sürüm verisi açılamadı".into()))?;
-        let mut game = Game::new(version, Rc::new(data));
+        let data = Data::shared(version.protocol).ok_or_else(|| End::Fatal("Sürüm verisi açılamadı".into()))?;
+        let mut game = Game::new(version, data);
         game.anti_afk = self.opts.anti_afk;
         game.set_tasks(&self.opts.tasks);
 
@@ -377,6 +400,20 @@ impl<F: Fn(Event)> Session<'_, F> {
         })?;
         self.info(format!("Sürüm {} ile bağlanılıyor", version.name));
         Ok(version)
+    }
+
+    /// Keeps accounts that join the same server at once from being turned away.
+    fn take_turn(&mut self, host: &str) -> Step {
+        let turn = next_turn(host, Instant::now());
+        let left = turn.saturating_duration_since(Instant::now());
+        if left > Duration::from_secs(1) {
+            self.info(format!("Hesaplar sunucuya sırayla giriyor, {} saniye bekleniyor", left.as_secs_f32().ceil()));
+        }
+        while Instant::now() < turn {
+            self.poll_stop()?;
+            std::thread::sleep(Duration::from_millis(50).min(turn.saturating_duration_since(Instant::now())));
+        }
+        Ok(())
     }
 
     fn poll_stop(&mut self) -> Step {
@@ -1099,6 +1136,16 @@ mod tests {
     #[test]
     fn backoff_is_capped() {
         assert_eq!([1, 2, 3, 6, 50].map(reconnect_delay), [5, 10, 20, 120, 120]);
+    }
+
+    #[test]
+    fn accounts_join_one_after_the_other() {
+        let now = Instant::now();
+        assert_eq!([0, 1, 2].map(|_| next_turn("Sira.test", now) - now), [0, 5, 10].map(Duration::from_secs));
+        assert_eq!(next_turn("baska.test", now), now);
+        // Long after the last one there is nobody to wait for.
+        let later = now + Duration::from_secs(16);
+        assert_eq!(next_turn("sira.test", later), later);
     }
 
     #[test]

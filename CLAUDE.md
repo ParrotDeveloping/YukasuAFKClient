@@ -30,13 +30,14 @@ Rust + Slint (yazılımsal çizim) ile Windows için hafif Minecraft AFK istemci
 - `src/proto/text.rs` sohbet bileşenleri, Türkçe çeviriler, Slint markdown çıktısı
 - `src/proto/sign.rs` giriş şifrelemesi ve imzalı sohbet
 - `src/auth.rs` Microsoft cihaz kodu girişi, `src/config.rs` ayarlar (DPAPI), `src/win.rs` Windows çağrıları
-- `src/main.rs` ve `src/panel.rs` arayüz bağlantıları, `ui/` Slint dosyaları (`Theme.blocky` Minecraft görünümü)
+- `src/players.rs` hesaplar ve oturumları: her hesabın kendi sohbeti, bağlantısı ve ayarı (`config::Setup`) var, pencere seçili olanı gösterir
+- `src/main.rs` ve `src/panel.rs` arayüz bağlantıları, `ui/` Slint dosyaları
 
 ## Kurallar
 
 - Bellek kullanımı önceliktir: ekran kartı çizimi, async çalışma zamanı veya ağır bağımlılık ekleme.
 - Yeni Minecraft sürümü: paket numaralarını oyunun veri üretecinden al (`net.minecraft.data.Main --reports`), `VERSIONS` sonuna ekle. Numaralar yetmez: kullanılan paketlerin alanlarını da önceki sürümle karşılaştır (`javap`) ve yerel sunucuda dene. Eşya bileşenlerini `tools/components.js`'e yaz, `gen_data.js` ve `game_check` çalıştır. 26.3 ışınlanma onayını değiştirip adım sonu paketini zorunlu yaptı.
 - Hareketi değiştirince `game_check` ile dene: sahnelerin en az %99'u oyunla aynı olmalı. Sunucular küçük sapmaları hile sayabilir.
-- Oyunun doku ve yazı tipi dosyaları depoya ya da exe'ye konmaz. Eşya resimleri kullanıcının kurulu oyunundan okunur, arayüz desenleri kendimizin.
+- Oyunun doku ve yazı tipi dosyaları depoya ya da exe'ye konmaz. Eşya resimleri kullanıcının kurulu oyunundan okunur.
 - Yayın: `Cargo.toml` sürümünü artır, etiketi `vX.Y.Z` yap, exe'yi `yukasu-afk.exe` adıyla yükle. Uygulama güncellemeyi bu ad ve etiketle bulur.
 - Oturum anahtarları, giriş komutları ve otomatik komutlar düz metin yazılmaz, günlüğe basılmaz.

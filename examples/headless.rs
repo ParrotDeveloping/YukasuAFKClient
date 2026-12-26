@@ -88,7 +88,7 @@ fn main() {
         Event::Tokens { uuid, name, tokens } => {
             let (mut config, fresh) = (Config::load(), SavedAccount::microsoft(&name, uuid, &tokens));
             if let Some(saved) = config.accounts.iter_mut().find(|a| a.same_as(&fresh)) {
-                *saved = fresh;
+                saved.renew(fresh);
             }
             println!("oturum yenilendi, kaydedildi: {}", config.save().is_ok());
         }

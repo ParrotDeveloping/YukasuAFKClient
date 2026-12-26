@@ -1,11 +1,11 @@
 import { ListView, ComboBox, TextEdit, Palette } from "std-widgets.slint";
 import { Theme, Btn, ButtonKind, Field, Toggle, Label, Modal, Tab } from "widgets.slint";
 import { ControlPage, TasksPage, SlotCell, TaskRow } from "control.slint";
-export { SlotCell, TaskRow, Theme }
+export { SlotCell, TaskRow }
 
-export struct AccountRow { name: string, microsoft: bool }
-export struct ChatLine { time: string, body: styled-text }
 export enum Status { idle, connecting, logging-in, online, waiting }
+export struct AccountRow { name: string, microsoft: bool, status: Status, server: string }
+export struct ChatLine { time: string, body: styled-text }
 export enum Dialog { none, add-account, microsoft, join-commands }
 export enum Page { chat, control, tasks }
 
@@ -21,7 +21,10 @@ export component AppWindow inherits Window {
     default-font-size: 13px;
 
     in property <[AccountRow]> accounts;
+    // Everything below about a server, the chat or the player belongs to this account.
     in-out property <int> selected-account;
+    // Every account is connected or connecting.
+    in property <bool> all-active;
     in-out property <string> server;
     in property <[string]> recent;
     in property <[string]> versions;
@@ -78,6 +81,7 @@ export component AppWindow inherits Window {
 
     callback connect;
     callback disconnect;
+    callback toggle-all;
     callback send(string);
     callback select-account(int);
     callback remove-account(int);
@@ -90,7 +94,6 @@ export component AppWindow inherits Window {
     callback open-link(string);
     callback to-tray;
     callback history(int) -> string;
-    callback set-blocky(bool);
     callback show-page(Page);
     callback walk(int, int, bool);
     callback turn(float, float);
@@ -109,16 +112,18 @@ export component AppWindow inherits Window {
     property <bool> active: status != Status.idle;
     property <bool> online: status == Status.online;
 
-    init => { Palette.color-scheme = ColorScheme.dark; }
-
-    if Theme.blocky: Image {
-        width: 100%;
-        height: 100%;
-        source: @image-url("../assets/dirt.png");
-        horizontal-tiling: repeat;
-        vertical-tiling: repeat;
-        image-rendering: pixelated;
+    pure function status-text(status: Status) -> string {
+        if (status == Status.online) { return "Çevrimiçi"; }
+        if (status == Status.connecting) { return "Bağlanıyor"; }
+        if (status == Status.logging-in) { return "Giriş yapılıyor"; }
+        if (status == Status.waiting) { return "Yeniden bağlanmayı bekliyor"; }
+        return "Bağlı değil";
     }
+    pure function status-color(status: Status) -> color {
+        return status == Status.online ? Theme.ok : status == Status.idle ? Theme.muted : Theme.accent;
+    }
+
+    init => { Palette.color-scheme = ColorScheme.dark; }
 
     HorizontalLayout {
         // ------------------------------------------------------------ sidebar
@@ -155,29 +160,46 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                Label { text: "Hesap"; }
+                HorizontalLayout {
+                    Label { text: accounts.length > 1 ? "Hesaplar" : "Hesap"; horizontal-stretch: 1; vertical-alignment: center; }
+                    if accounts.length > 1: Btn {
+                        kind: ButtonKind.ghost;
+                        text: root.all-active ? "Hepsini kes" : "Hepsini bağla";
+                        font-size: 11px;
+                        min-height: 24px;
+                        clicked => { root.toggle-all(); }
+                    }
+                }
                 if accounts.length == 0: Text {
                     text: "Henüz hesap yok. Microsoft hesabınla gir ya da offline bir isim ekle.";
                     color: Theme.muted;
                     wrap: word-wrap;
                 }
+                // Works like tabs: the rest of the window shows the account picked here.
                 if accounts.length > 0: ListView {
-                    height: min(accounts.length, 3) * 46px;
+                    min-height: min(accounts.length, 2) * 46px;
+                    max-height: accounts.length * 46px;
+                    vertical-stretch: 100;
+                    property <int> chosen-row: root.selected-account;
+                    init => { self.ensure-row-visible(self.chosen-row, ScrollBehavior.instant); }
+                    changed chosen-row => { self.ensure-row-visible(self.chosen-row, ScrollBehavior.instant); }
+                    changed height => { self.ensure-row-visible(self.chosen-row, ScrollBehavior.instant); }
                     for account[i] in accounts: Rectangle {
+                        property <bool> chosen: i == root.selected-account;
                         height: 46px;
                         Rectangle {
                             height: 42px;
                             y: 0;
                             border-radius: Theme.radius;
-                            background: i == selected-account ? Theme.card : pick.has-hover ? Theme.hover : transparent;
-                            border-width: i == selected-account ? 1px : 0px;
+                            background: chosen ? Theme.card : pick.has-hover ? Theme.hover : transparent;
+                            border-width: chosen ? 1px : 0px;
                             border-color: Theme.accent.with-alpha(0.55);
-                            accessible-role: button;
-                            accessible-label: account.name;
+                            accessible-role: tab;
+                            accessible-label: account.name + ", " + root.status-text(account.status);
+                            accessible-item-selected: chosen;
                             accessible-action-default => { pick.clicked(); }
                             pick := TouchArea {
-                                enabled: !root.active;
-                                mouse-cursor: root.active ? default : pointer;
+                                mouse-cursor: pointer;
                                 clicked => { root.select-account(i); }
                             }
                             HorizontalLayout {
@@ -192,15 +214,31 @@ export component AppWindow inherits Window {
                                         border-radius: 5px;
                                         background: account.microsoft ? #2563b8 : #45516a;
                                         Text { text: account.microsoft ? "M" : "O"; color: white; font-weight: 700; }
+                                        if account.status != Status.idle: Rectangle {
+                                            x: 18px;
+                                            y: 18px;
+                                            width: 12px;
+                                            height: 12px;
+                                            border-radius: 6px;
+                                            border-width: 2px;
+                                            border-color: Theme.side;
+                                            background: root.status-color(account.status);
+                                        }
                                     }
                                 }
                                 VerticalLayout {
                                     alignment: center;
                                     horizontal-stretch: 1;
                                     Text { text: account.name; color: Theme.text; font-weight: 600; overflow: elide; }
-                                    Text { text: account.microsoft ? "Microsoft" : "Offline"; color: Theme.muted; font-size: 11px; }
+                                    Text {
+                                        text: account.status == Status.idle ? (account.microsoft ? "Microsoft" : "Offline") : account.status == Status.online ? account.server : root.status-text(account.status);
+                                        color: Theme.muted;
+                                        font-size: 11px;
+                                        overflow: elide;
+                                    }
                                 }
-                                if !root.active: VerticalLayout {
+                                // Only on the picked one, so that switching cannot hit it.
+                                if chosen && account.status == Status.idle: VerticalLayout {
                                     alignment: center;
                                     Btn { kind: ButtonKind.ghost; text: "Sil"; font-size: 11px; min-height: 28px; clicked => { root.remove-account(i); } }
                                 }
@@ -210,15 +248,13 @@ export component AppWindow inherits Window {
                 }
                 Btn {
                     text: "Hesap ekle";
-                    enabled: !root.active;
                     clicked => {
                         root.dialog-error = "";
                         root.dialog = Dialog.add-account;
                     }
                 }
 
-                Rectangle { height: 4px; }
-                Label { text: "Sunucu"; }
+                Label { text: accounts.length > 1 ? "Sunucu (" + accounts[root.selected-account].name + ")" : "Sunucu"; overflow: elide; }
                 Field {
                     text <=> root.server;
                     placeholder: "play.sunucu.com veya ip:port";
@@ -227,8 +263,9 @@ export component AppWindow inherits Window {
                 }
                 if recent.length > 0 && !root.active: VerticalLayout {
                     for address[i] in recent: Rectangle {
-                        visible: i < 3;
-                        height: i < 3 ? 22px : 0px;
+                        property <bool> fits: i < (root.accounts.length > 1 ? 2 : 3);
+                        visible: self.fits;
+                        height: self.fits ? 22px : 0px;
                         border-radius: 5px;
                         background: r.has-hover ? Theme.hover : transparent;
                         Text { x: 12px; width: parent.width - 24px; text: address; color: r.has-hover ? Theme.text : Theme.muted; font-size: 12px; overflow: elide; }
@@ -273,7 +310,6 @@ export component AppWindow inherits Window {
                         Btn { text: "Düzenle"; font-size: 12px; min-height: 30px; clicked => { root.dialog = Dialog.join-commands; } }
                     }
                 }
-                Rectangle { height: 2px; }
                 Btn {
                     min-height: 44px;
                     font-size: 14px;
@@ -296,7 +332,7 @@ export component AppWindow inherits Window {
                     horizontal-stretch: 1;
                     alignment: center;
                     spacing: 3px;
-                    Text { text: root.active ? root.server : "Bağlı değil"; color: Theme.text; font-size: 17px; font-weight: 700; overflow: elide; }
+                    Text { text: root.accounts.length > 0 ? root.accounts[root.selected-account].name : "Hesap yok"; color: Theme.text; font-size: 17px; font-weight: 700; overflow: elide; }
                     HorizontalLayout {
                         spacing: 7px;
                         alignment: start;
@@ -306,13 +342,13 @@ export component AppWindow inherits Window {
                                 width: 8px;
                                 height: 8px;
                                 border-radius: 4px;
-                                background: root.online ? Theme.ok : root.active ? Theme.accent : Theme.muted;
+                                background: root.status-color(root.status);
                             }
                         }
                         Text {
                             color: Theme.muted;
                             font-size: 12px;
-                            text: root.status == Status.online ? "Çevrimiçi" : root.status == Status.connecting ? "Bağlanıyor" : root.status == Status.logging-in ? "Giriş yapılıyor" : root.status == Status.waiting ? "Yeniden bağlanmayı bekliyor" : "Hazır";
+                            text: root.status-text(root.status) + (root.active ? ", " + root.server : "");
                         }
                     }
                 }
@@ -348,7 +384,7 @@ export component AppWindow inherits Window {
                     padding-bottom: 7px;
                     spacing: 10px;
                     if root.new-version != "": Text { text: "Yeni sürüm: " + root.new-version; color: Theme.text; font-weight: 600; vertical-alignment: center; }
-                    Text { horizontal-stretch: 1; text: root.update-note != "" ? root.update-note : "Uygulama yeniden başlar, bağlantın kesilir."; color: Theme.muted; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                    Text { horizontal-stretch: 1; text: root.update-note != "" ? root.update-note : "Uygulama yeniden başlar, bağlantılar kesilir."; color: Theme.muted; font-size: 12px; vertical-alignment: center; overflow: elide; }
                     if root.new-version != "": Btn { text: "Yenilikler"; font-size: 12px; min-height: 30px; clicked => { root.show-release(); } }
                     if root.new-version != "" && !root.updating: Btn { kind: ButtonKind.primary; text: "Güncelle"; font-size: 12px; min-height: 30px; clicked => { root.install-update(); } }
                     if root.new-version == "": Btn { text: "Tamam"; font-size: 12px; min-height: 30px; clicked => { root.update-note = ""; } }
@@ -361,9 +397,6 @@ export component AppWindow inherits Window {
                 Tab { text: "Kontrol"; active: root.page == Page.control; clicked => { root.show-page(Page.control); } }
                 Tab { text: root.tasks-on > 0 ? "Otomatik (" + root.tasks-on + ")" : "Otomatik"; active: root.page == Page.tasks; clicked => { root.show-page(Page.tasks); } }
                 Rectangle { horizontal-stretch: 1; }
-                Text { text: "Görünüm"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
-                Tab { text: "Mavi"; active: !Theme.blocky; clicked => { root.set-blocky(false); } }
-                Tab { text: "Minecraft"; active: Theme.blocky; clicked => { root.set-blocky(true); } }
             }
 
             if root.page == Page.control: ControlPage {
@@ -441,6 +474,11 @@ export component AppWindow inherits Window {
                     }
                     changed serial => {
                         if (self.follow && root.chat-count > 0) { self.ensure-row-visible(root.chat-count - 1, ScrollBehavior.instant); }
+                    }
+                    property <int> account: root.selected-account;
+                    changed account => {
+                        self.follow = true;
+                        if (root.chat-count > 0) { self.ensure-row-visible(root.chat-count - 1, ScrollBehavior.instant); }
                     }
                     changed height => {
                         if (self.follow && root.chat-count > 0) { self.ensure-row-visible(root.chat-count - 1, ScrollBehavior.instant); }
@@ -551,7 +589,7 @@ export component AppWindow inherits Window {
         title: "Giriş komutları";
         panel-width: 460px;
         dismissed => { root.dialog = Dialog.none; }
-        Text { text: "Sunucuya her girişte sırayla gönderilir, her satır ayrı bir mesajdır. Bu bilgisayarda şifreli saklanır."; color: Theme.muted; wrap: word-wrap; }
+        Text { text: "Bu hesap sunucuya her girdiğinde sırayla gönderilir, her satır ayrı bir mesajdır. Bu bilgisayarda şifreli saklanır."; color: Theme.muted; wrap: word-wrap; }
         commands := TextEdit { height: 130px; text: root.join-commands; font-size: 13px; }
         HorizontalLayout {
             alignment: end;

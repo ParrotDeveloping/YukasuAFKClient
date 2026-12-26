@@ -6,7 +6,7 @@ use super::buf::{Reader, Res, Short};
 use super::data::{Class, Data, flag};
 use super::nbt;
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// Far more than our view distance asks for. Beyond this the farthest chunks are dropped.
 const MAX_CHUNKS: usize = 121;
@@ -24,7 +24,7 @@ pub struct Hit {
 }
 
 pub struct World {
-    pub data: Rc<Data>,
+    pub data: Arc<Data>,
     protocol: i32,
     min_y: i32,
     height: i32,
@@ -97,7 +97,7 @@ impl Section {
 }
 
 impl World {
-    pub fn new(protocol: i32, data: Rc<Data>) -> Self {
+    pub fn new(protocol: i32, data: Arc<Data>) -> Self {
         Self {
             data, protocol, min_y: 0, height: 256, sky_light: true, fluid_count: protocol >= 776, chunks: HashMap::new(),
         }
@@ -489,7 +489,7 @@ pub mod tests {
 
     /// An empty 26.3 world with loaded chunks around the origin.
     pub fn empty(protocol: i32) -> World {
-        let mut world = World::new(protocol, Rc::new(Data::load(protocol).unwrap()));
+        let mut world = World::new(protocol, Arc::new(Data::load(protocol).unwrap()));
         for x in -2..2 {
             for z in -2..2 {
                 world.load_empty(x, z);
@@ -528,7 +528,7 @@ pub mod tests {
         let body = [0, 0, 0, 0, 0, 0, 0, 1].repeat(28);
         super::super::buf::push_varint(&mut packet, body.len() as i32);
         packet.extend(&body);
-        let mut world = World::new(777, Rc::new(Data::load(777).unwrap()));
+        let mut world = World::new(777, Arc::new(Data::load(777).unwrap()));
         world.read_chunk(&mut Reader::new(&packet)).unwrap();
         assert!(world.is_loaded(0, 0) && world.shape([5, 200, 5]).is_empty());
         // The same bytes cut short are an error.

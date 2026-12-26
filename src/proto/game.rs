@@ -15,7 +15,7 @@ use super::world::World;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::VecDeque;
-use std::rc::Rc;
+use std::sync::Arc;
 
 mod hands;
 
@@ -118,7 +118,7 @@ struct Sent {
 
 pub struct Game {
     v: &'static Version,
-    data: Rc<Data>,
+    data: Arc<Data>,
     pub world: World,
     pub body: Body,
     entities: Entities,
@@ -149,7 +149,7 @@ pub struct Game {
 }
 
 impl Game {
-    pub fn new(v: &'static Version, data: Rc<Data>) -> Self {
+    pub fn new(v: &'static Version, data: Arc<Data>) -> Self {
         Self {
             v,
             world: World::new(v.protocol, data.clone()),
@@ -825,7 +825,7 @@ pub(crate) mod tests {
     use crate::proto::by_protocol;
 
     pub fn game(protocol: i32) -> Game {
-        let mut game = Game::new(by_protocol(protocol).unwrap(), Rc::new(Data::load(protocol).unwrap()));
+        let mut game = Game::new(by_protocol(protocol).unwrap(), Arc::new(Data::load(protocol).unwrap()));
         game.world = super::super::world::tests::empty(protocol);
         for x in -10..10 {
             for z in -10..10 {
