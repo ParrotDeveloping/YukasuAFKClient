@@ -8,10 +8,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::time::Instant;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 use yukasu_afk::auth::{Http, valid_offline_name};
 use yukasu_afk::config::{Config, SavedAccount};
 use yukasu_afk::dns::parse_address;
+use yukasu_afk::journal::Journal;
+use yukasu_afk::proto::people::What;
 use yukasu_afk::proto::session::{self, Account, Command, Event, Options, State};
 use yukasu_afk::proto::text::Text;
 use yukasu_afk::win;
@@ -24,6 +27,7 @@ pub struct Player {
     commands: RefCell<Option<Sender<Command>>>,
     /// Events from sessions the user already closed carry another number and are ignored.
     session: Cell<u64>,
+    thread: RefCell<Option<JoinHandle<()>>>,
     pub status: Cell<Status>,
     pub online_since: Cell<Option<Instant>>,
     /// Latest action bar text. Servers may send it 20 times a second, so it is not drawn at once.
@@ -271,14 +275,33 @@ impl App {
         player.session.set(id);
         self.tell(&player, &format!("{server} adresine {} olarak bağlanılıyor", account.name()), INFO);
         self.set_status(&player, Status::Connecting);
-        std::thread::spawn(move || {
-            let emit = move |event| forward(id, event);
+        let journal = Journal::new(account.name(), &server);
+        let thread = std::thread::spawn(move || {
+            let emit = |event: Event| {
+                if let Some(problem) = journal.record(&event) {
+                    forward(id, Event::Error(problem));
+                }
+                forward(id, event);
+            };
             let work = std::panic::AssertUnwindSafe(|| session::run(account, opts, rx, emit));
             if std::panic::catch_unwind(work).is_err() {
                 emit(Event::Error("Beklenmeyen bir hata oldu, bağlantı kapandı".into()));
                 emit(Event::State(State::Stopped));
             }
         });
+        player.thread.replace(Some(thread));
+    }
+
+    /// Ends the sessions when the program closes, so that the logs get their last lines.
+    pub fn finish(&self) {
+        let players = self.players.borrow();
+        players.iter().for_each(|p| drop(p.commands.take()));
+        let running = |p: &Rc<Player>| p.thread.borrow().as_ref().is_some_and(|t| !t.is_finished());
+        // One that is still looking for its server may take longer, but has nothing to write.
+        let until = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < until && players.iter().any(running) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     /// Where and how the account at `index` connects.
@@ -468,6 +491,12 @@ fn forward(id: u64, event: Event) {
                 player.overlay_changed.set(true);
             }));
         }
+        Event::Note(note) => match note.what {
+            What::Came { loud: true } => {
+                Text::colored(&format!("{} yakınına geldi ({:.0} blok)", note.name, note.distance), INFO).to_markdown()
+            }
+            _ => return,
+        },
         Event::PremiumRequired => return with_player(Box::new(|app, player| app.ask_for_microsoft(player))),
         Event::Chat(text) => text.to_markdown(),
         Event::Info(text) => Text::colored(&text, INFO).to_markdown(),

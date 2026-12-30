@@ -93,6 +93,7 @@ export component AppWindow inherits Window {
     callback options-changed;
     callback open-link(string);
     callback to-tray;
+    callback open-logs;
     callback history(int) -> string;
     callback show-page(Page);
     callback walk(int, int, bool);
@@ -397,6 +398,7 @@ export component AppWindow inherits Window {
                 Tab { text: "Kontrol"; active: root.page == Page.control; clicked => { root.show-page(Page.control); } }
                 Tab { text: root.tasks-on > 0 ? "Otomatik (" + root.tasks-on + ")" : "Otomatik"; active: root.page == Page.tasks; clicked => { root.show-page(Page.tasks); } }
                 Rectangle { horizontal-stretch: 1; }
+                Btn { text: "Loglar"; font-size: 12px; min-height: 30px; clicked => { root.open-logs(); } }
             }
 
             if root.page == Page.control: ControlPage {

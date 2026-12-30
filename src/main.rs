@@ -10,6 +10,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 use yukasu_afk::config::Config;
 use yukasu_afk::fonts::use_symbol_font;
+use yukasu_afk::journal;
 use yukasu_afk::proto::game::InventoryView;
 use yukasu_afk::proto::session::Command;
 use yukasu_afk::proto::versions::VERSIONS;
@@ -167,6 +168,12 @@ impl App {
         }
     }
 
+    fn open_logs(&self) {
+        if !journal::folder().is_ok_and(|folder| win::open_folder(&folder)) {
+            self.note("Log klasörü açılamadı", BAD);
+        }
+    }
+
     // --------------------------------------------------------------- update
 
     /// Asks GitHub for a newer version. `asked` when the user wants to hear about any outcome.
@@ -286,6 +293,7 @@ fn main() -> Result<(), slint::PlatformError> {
         on_start_microsoft() => |a: &App| a.start_microsoft();
         on_cancel_microsoft() => |a: &App| a.cancel_microsoft();
         on_to_tray() => |a: &App| a.to_tray();
+        on_open_logs() => |a: &App| a.open_logs();
         on_check_update() => |a: &App| a.check_update(true);
         on_install_update() => |a: &App| a.install_update();
         on_show_release() => |_: &App| win::open_url(update::PAGE);
@@ -329,5 +337,7 @@ fn main() -> Result<(), slint::PlatformError> {
     update_timer.start(slint::TimerMode::Repeated, UPDATE_CHECK, move || update_app.check_update(false));
 
     app.ui.show()?;
-    slint::run_event_loop_until_quit()
+    let result = slint::run_event_loop_until_quit();
+    app.finish();
+    result
 }

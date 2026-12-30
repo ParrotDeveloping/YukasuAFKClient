@@ -5,6 +5,7 @@ use super::buf::{Reader, Res, Writer};
 use super::conn::Conn;
 use super::data::Data;
 use super::game::{Action, Game, InventoryView, Status, Task};
+use super::people::Note;
 use super::physics::Input;
 use super::sign::{self, ChatKey};
 use super::status::{connect_error, handshake, ping};
@@ -120,6 +121,8 @@ pub enum Event {
     Health { health: f32, food: i32 },
     Status(Box<Status>),
     Inventory(InventoryView),
+    /// For the log: what the players around did, or that we died.
+    Note(Note),
     /// The server verifies accounts, but the chosen one is offline.
     PremiumRequired,
     /// Refreshed sign-in tokens that should be saved.
@@ -338,7 +341,15 @@ impl<F: Fn(Event)> Session<'_, F> {
             _ => {}
         }
         link.conn.send(&hello)?;
+        let end = self.exchange(&mut link, account);
+        let clock = link.game.clock();
+        link.game.people.left_all(clock);
+        self.pass_notes(&mut link);
+        end
+    }
 
+    /// Everything after the first packet, until the connection ends.
+    fn exchange(&mut self, link: &mut Link, account: &Account) -> Step<std::convert::Infallible> {
         let mut last_data = Instant::now();
         let mut next_tick = Instant::now() + TICK;
         loop {
@@ -349,9 +360,9 @@ impl<F: Fn(Event)> Session<'_, F> {
             } {
                 let mut r = Reader::new(&body);
                 match link.phase {
-                    Phase::Login => self.login_packet(&mut link, account, id, &mut r)?,
-                    Phase::Config => self.config_packet(&mut link, id, &mut r)?,
-                    Phase::Play => self.play_packet(&mut link, id, &mut r)?,
+                    Phase::Login => self.login_packet(link, account, id, &mut r)?,
+                    Phase::Config => self.config_packet(link, id, &mut r)?,
+                    Phase::Play => self.play_packet(link, id, &mut r)?,
                 }
                 link.flush()?;
             }
@@ -361,15 +372,21 @@ impl<F: Fn(Event)> Session<'_, F> {
             } else if last_data.elapsed() > SILENCE_LIMIT {
                 return Err(End::Lost("Sunucudan 30 saniyedir veri gelmiyor (zaman aşımı)".into()));
             }
-            self.user_commands(&mut link)?;
+            self.user_commands(link)?;
             let now = Instant::now();
             if now < next_tick {
                 continue;
             }
             next_tick = if now - next_tick > MAX_LAG { now + TICK } else { next_tick + TICK };
             if link.phase == Phase::Play && link.joined {
-                self.tick(&mut link, account)?;
+                self.tick(link, account)?;
             }
+        }
+    }
+
+    fn pass_notes(&self, link: &mut Link) {
+        for note in std::mem::take(&mut link.game.people.notes) {
+            (self.emit)(Event::Note(note));
         }
     }
 
@@ -673,6 +690,7 @@ impl<F: Fn(Event)> Session<'_, F> {
             link.conn.send(&Writer::packet(o.config_ack))?;
             link.phase = Phase::Config;
             link.game.leave_ready();
+            link.game.people.forget_names();
         } else if id == i.cookie_request {
             self.answer_cookie(link, o.cookie_response, r)?;
         } else if id == i.store_cookie {
@@ -775,6 +793,7 @@ impl<F: Fn(Event)> Session<'_, F> {
             self.say(link, account, &text)?;
         }
         link.game.tick();
+        self.pass_notes(link);
         for text in std::mem::take(&mut link.game.say) {
             link.outbox.push_back((now, text));
         }

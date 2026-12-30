@@ -4,10 +4,12 @@
 //! `!stop`, `!walk <ileri> <sol> [zıpla]` (1, 0, -1), `!turn <sağa> <aşağı>` (derece),
 //! `!throw <yuva> [all]`, `!select <0-8>`, `!hit`, `!use`, `!jump`, `!step`, `!drop`,
 //! `!task <saniye> <hit|use|jump|step|drop|hold-left|hold-right|mesaj>`, `!watch` (konum ve envanteri yazdırır).
+//! `LOG=1` ile log dosyasına da yazar.
 
 use std::sync::mpsc;
 use yukasu_afk::config::{Config, SavedAccount};
 use yukasu_afk::dns::parse_address;
+use yukasu_afk::journal::Journal;
 use yukasu_afk::proto::game::{Action, Task};
 use yukasu_afk::proto::physics::Input;
 use yukasu_afk::proto::session::{Account, Command, Event, Options, run};
@@ -83,7 +85,17 @@ fn main() {
         None => Account::Offline { name },
     };
     println!("{} hesap: {}", if matches!(account, Account::Offline { .. }) { "offline" } else { "microsoft" }, account.name());
-    run(account, opts, rx, |event| match event {
+    let journal = std::env::var_os("LOG").map(|_| Journal::new(account.name(), &args[0]));
+    run(account, opts, rx, |event| {
+        if let Some(problem) = journal.as_ref().and_then(|j| j.record(&event)) {
+            println!("{problem}");
+        }
+        show(event);
+    });
+}
+
+fn show(event: Event) {
+    match event {
         // Never printed: these are credentials. The old ones are used up, so the app needs these.
         Event::Tokens { uuid, name, tokens } => {
             let (mut config, fresh) = (Config::load(), SavedAccount::microsoft(&name, uuid, &tokens));
@@ -106,5 +118,5 @@ fn main() {
             }
         }
         other => println!("{other:?}"),
-    });
+    }
 }

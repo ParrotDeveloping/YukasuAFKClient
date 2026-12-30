@@ -64,15 +64,19 @@ impl Entities {
         hits.min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
+    #[cfg(test)]
+    pub fn put(&mut self, id: i32, pos: Vec3) {
+        self.known.insert(id, Entity { kind: PLAYER, pos });
+    }
+
     // ------------------------------------------------------------- packets
 
     /// Covers all three spawn packets; before 1.19 mobs and before 1.20.2 players had their own.
-    pub fn spawn(&mut self, v: &Version, data: &Data, packet: i32, r: &mut Reader) -> Res<()> {
+    /// Returns the id and the account of a player.
+    pub fn spawn(&mut self, v: &Version, data: &Data, packet: i32, r: &mut Reader) -> Res<Option<(i32, u128)>> {
         let p = v.protocol;
         let id = r.varint()?;
-        if p >= 107 || packet == v.play_in.spawn_player {
-            r.uuid()?;
-        }
+        let uuid = if p >= 107 || packet == v.play_in.spawn_player { r.uuid()? } else { 0 };
         let kind = if packet == v.play_in.spawn_player {
             Some(PLAYER)
         } else {
@@ -88,8 +92,9 @@ impl Entities {
             && self.known.len() < MAX_ENTITIES
         {
             self.known.insert(id, Entity { kind, pos: position(p, r)? });
+            return Ok((kind == PLAYER).then_some((id, uuid)));
         }
-        Ok(())
+        Ok(None)
     }
 
     pub fn moved(&mut self, p: i32, r: &mut Reader) -> Res<()> {

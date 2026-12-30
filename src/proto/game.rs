@@ -8,6 +8,7 @@ use super::entities::Entities;
 use super::items::{self, Inventory, Item};
 use super::map::{self, Map};
 use super::nbt;
+use super::people::People;
 use super::physics::{Body, Input, Vec3, look};
 use super::text::Text;
 use super::versions::Version;
@@ -26,6 +27,10 @@ const REACH: f64 = 3.0;
 const SIGHT: f64 = 6.0;
 /// After this long without our own chunk we stop waiting for it (some lobbies send none).
 const CHUNK_WAIT: u32 = 5 * TICKS_PER_SECOND;
+/// Ticks between two looks at where the others went.
+const FOLLOW_TICKS: u32 = 5;
+/// A jump of this many blocks takes us to other people.
+const ELSEWHERE: f64 = 16.0;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Action {
@@ -122,6 +127,7 @@ pub struct Game {
     pub world: World,
     pub body: Body,
     entities: Entities,
+    pub people: People,
     pub inventory: Inventory,
     pub out: Vec<Writer>,
     /// Messages repeated tasks want to send.
@@ -131,6 +137,8 @@ pub struct Game {
     riding: Option<i32>,
     flying: bool,
     alive: bool,
+    /// Why we died, which the server tells just before it takes the last heart.
+    last_words: String,
     /// The first position arrived.
     placed: bool,
     /// The surroundings arrived and the player started to move.
@@ -156,6 +164,7 @@ impl Game {
             body: Body::new(v.protocol),
             data,
             entities: Entities::default(),
+            people: People::default(),
             inventory: Inventory::default(),
             out: Vec::new(),
             say: Vec::new(),
@@ -164,6 +173,7 @@ impl Game {
             riding: None,
             flying: false,
             alive: true,
+            last_words: String::new(),
             placed: false,
             ready: false,
             waited: 0,
@@ -188,13 +198,18 @@ impl Game {
             i.respawn, i.abilities, i.rotation, i.held_slot, i.window_items, i.set_slot, i.player_slot,
             i.open_window, i.close_window, i.spawn, i.spawn_living, i.spawn_player, i.entity_move,
             i.entity_move_look, i.entity_teleport, i.entity_sync, i.remove_entities, i.attributes, i.effect,
-            i.effect_end, i.passengers, i.attach,
+            i.effect_end, i.passengers, i.attach, i.player_info, i.player_remove, i.entity_event, i.death,
         ]
         .contains(&id)
     }
 
     pub fn is_blind(&self) -> bool {
         self.blind
+    }
+
+    /// Ticks since the connection began.
+    pub fn clock(&self) -> u32 {
+        self.clock
     }
 
     // ------------------------------------------------------------- packets
@@ -223,9 +238,14 @@ impl Game {
         } else if id == i.entity_sync {
             self.entities.synced(p, r)?;
         } else if id == i.spawn || id == i.spawn_living || id == i.spawn_player {
-            self.entities.spawn(v, &self.data, id, r)?;
+            if let Some((id, uuid)) = self.entities.spawn(v, &self.data, id, r)?
+                && let Some(e) = self.entities.get(id)
+            {
+                self.people.came(id, uuid, e.pos, self.body.pos, self.clock);
+            }
         } else if id == i.remove_entities {
             let removed = self.entities.removed(p, r)?;
+            removed.iter().for_each(|id| self.people.left(*id, self.clock));
             if self.riding.is_some_and(|vehicle| removed.contains(&vehicle)) {
                 self.riding = None;
             }
@@ -305,6 +325,27 @@ impl Game {
             self.menu = None;
         } else if id == i.respawn {
             self.respawn(r)?;
+        } else if id == i.player_info {
+            self.people.listed(p, r)?;
+        } else if id == i.player_remove {
+            self.people.unlisted(r)?;
+        } else if id == i.entity_event {
+            const DEATH: u8 = 3;
+            let (entity, event) = (r.i32()?, r.u8()?);
+            if event == DEATH {
+                self.people.died(entity, self.body.pos);
+            }
+        } else if id == i.death {
+            // Until 1.16 the same packet also told when a fight began and ended.
+            if p < 755 && r.varint()? != 2 {
+                return Ok(());
+            }
+            r.varint()?;
+            if p < 763 {
+                r.i32()?;
+            }
+            let text = if p >= 765 { Text::from_component(&nbt::read_unnamed(r)?) } else { Text::from_json(r.string()?) };
+            self.last_words = text.plain();
         }
         Ok(())
     }
@@ -385,6 +426,8 @@ impl Game {
     fn enter(&mut self, min_y: i32, height: i32, sky_light: bool) {
         self.world.enter(min_y, height, sky_light);
         self.entities.clear();
+        self.people.left_all(self.clock);
+        self.people.moved_us(self.clock);
         self.blind = false;
         self.leave_ready();
     }
@@ -495,6 +538,7 @@ impl Game {
         let vel: Vec3 = if p >= 768 { r.f64s()? } else { [0.0; 3] };
         let rot = [r.f32()?, r.f32()?];
         let flags = if p >= 768 { r.i32()? } else { r.u8()? as i32 };
+        let before = self.body.pos;
         if (107..768).contains(&p) {
             teleport = r.varint()?;
         }
@@ -504,6 +548,9 @@ impl Game {
             body.pos[a] = if relative { body.pos[a] + pos[a] } else { pos[a] };
             let keep = if p >= 768 { flags & (32 << a) != 0 } else { relative };
             body.vel[a] = if keep { body.vel[a] + vel[a] } else { vel[a] };
+        }
+        if (0..3).any(|a| (body.pos[a] - before[a]).abs() > ELSEWHERE) {
+            self.people.moved_us(self.clock);
         }
         body.yaw = if flags & 8 != 0 { body.yaw + rot[0] } else { rot[0] };
         body.pitch = (if flags & 16 != 0 { body.pitch + rot[1] } else { rot[1] }).clamp(-90.0, 90.0);
@@ -524,7 +571,10 @@ impl Game {
     }
 
     pub fn health(&mut self, health: f32) {
-        self.alive = health > 0.0;
+        let was_alive = std::mem::replace(&mut self.alive, health > 0.0);
+        if was_alive && !self.alive {
+            self.people.we_died(self.body.pos, std::mem::take(&mut self.last_words));
+        }
     }
 
     // --------------------------------------------------------------- wishes
@@ -652,6 +702,9 @@ impl Game {
         self.clock += 1;
         if self.placed {
             self.move_on();
+        }
+        if self.clock % FOLLOW_TICKS == 0 {
+            self.people.follow(&self.entities, self.body.pos, self.clock);
         }
         // 26.3 disconnects clients that send a second position without ending the tick first.
         if self.v.play_out.tick_end >= 0 {
@@ -835,6 +888,10 @@ pub(crate) mod tests {
         game.body.pos = [0.5, 64.0, 0.5];
         game.placed = true;
         game
+    }
+
+    pub fn player_kind(game: &Game) -> i32 {
+        game.data.entities.iter().find(|e| e.name == "Player").unwrap().id as i32
     }
 
     pub fn ids(game: &mut Game) -> Vec<u8> {

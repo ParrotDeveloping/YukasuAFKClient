@@ -61,6 +61,7 @@ class Proto {
       case 'bool': { const v = r.take(1)[0]; if (v > 1) throw Error('bad bool ' + v); return !!v }
       case 'void': return undefined;
       case 'UUID': return r.take(16).toString('hex');
+      case 'lpVec3': { const first = r.take(1)[0]; if (first) { r.take(5); if (first & 4) r.varint() } return first }
       case 'string': case 'pstring': return r.take(r.varint()).toString();
       case 'restBuffer': return r.take(r.b.length - r.p);
       case 'buffer': return r.take(a.count !== undefined ? +a.count : this.read(a.countType, r, ctx));
@@ -82,7 +83,7 @@ class Proto {
       case 'varint': case 'varlong': return varint(v ?? 0);
       case 'bool': return Buffer.from([v ? 1 : 0]);
       case 'void': return Buffer.alloc(0);
-      case 'UUID': return Buffer.alloc(16, 7);
+      case 'UUID': return v ? Buffer.from(v.replace(/-/g, ''), 'hex') : Buffer.alloc(16, 7);
       case 'lpVec3': {
         const { x = 0, y = 0, z = 0 } = v ?? {}, max = Math.max(...[x, y, z].map(Math.abs)); if (max < 3.05e-5) return Buffer.from([0]);
         const scale = Math.ceil(max), more = (scale & 3) !== scale, part = n => BigInt(Math.round((n / scale * 0.5 + 0.5) * 32766));
@@ -102,7 +103,7 @@ class Proto {
       case 'switch': { let c = [...ctx].reverse()[0]; for (const part of a.compareTo.split('/')) c = part === '..' ? ctx[ctx.indexOf(c) - 1] : c?.[part]; const f = a.fields[String(c)] ?? a.default; return f === undefined ? Buffer.alloc(0) : this.write(f, v, ctx) }
       case 'container': { const o = { ...v }; return Buffer.concat(a.map(f => this.write(f.type, f.anon ? v : o[f.name], [...ctx, o]))) }
       case 'bitfield': return Buffer.alloc(a.reduce((s, f) => s + f.size, 0) / 8);
-      case 'bitflags': return this.write(a.type, 0);
+      case 'bitflags': return this.write(a.type, a.flags.reduce?.((bits, f, i) => bits | (v?.[f] ? 1 << i : 0), 0) ?? 0);
       case 'registryEntryHolder': return varint(typeof v === 'number' ? v + 1 : 1);
       case 'registryEntryHolderSet': return varint(1);
     }
@@ -123,7 +124,7 @@ async function check(version, port) {
   const p = await (await fetch(`https://raw.githubusercontent.com/PrismarineJS/minecraft-data/master/data/pc/${version}/protocol.json`)).json();
   const json = t => JSON.stringify({ text: t }), text = t => id >= 765 ? nbtText(false, t) : json(t);
   const paths = (await (await fetch('https://raw.githubusercontent.com/PrismarineJS/minecraft-data/master/data/dataPaths.json')).json()).pc;
-  const kinds = await (await fetch(`https://raw.githubusercontent.com/PrismarineJS/minecraft-data/master/data/${paths[version].entities}/entities.json`)).json(), zombie = kinds.find(e => /^zombie$/i.test(e.name)).id;
+  const kinds = await (await fetch(`https://raw.githubusercontent.com/PrismarineJS/minecraft-data/master/data/${paths[version].entities}/entities.json`)).json(), zombie = kinds.find(e => /^zombie$/i.test(e.name)).id, human = kinds.find(e => /^player$/i.test(e.name))?.id;
   const got = [], problems = [];
   const server = net.createServer(sock => {
     let state = 'handshaking', buf = Buffer.alloc(0), compress = false, enc, dec, secret, configs = 0, struck = false;
@@ -150,7 +151,9 @@ async function check(version, port) {
         send('profileless_chat', { message: text('gizli'), type, name: text('Veli') });
       }
       if (id >= 763) { send('tile_entity_data', { action: 7, nbtData: nbtSign(id < 764, id < 770) }); send('open_sign_entity', { isFrontText: true }) }
-      maybe('chunk_batch_finished', { batchSize: 3 }); send('update_health', { health: 0, food: 1, foodSaturation: 0 });
+      maybe('chunk_batch_finished', { batchSize: 3 });
+      const reason = { playerId: 7, entityId: 60, message: text('Test_Oyuncu dustu') }; if (id < 755) send('combat_event', { event: 2, ...reason }); else send('death_combat_event', reason);
+      send('update_health', { health: 0, food: 1, foodSaturation: 0 });
       setTimeout(world, 900);
     };
     // Things that happen around the player once it stands on the floor.
@@ -162,6 +165,19 @@ async function check(version, port) {
       const fixed = id < 107 ? 32 : 1, pos = x => ({ x: x * fixed, y: 64 * fixed, z: -3.25 * fixed });
       send(id < 759 ? 'spawn_entity_living' : 'spawn_entity', { entityId: 50, type: zombie, ...pos(2.5) }); send('entity_teleport', { entityId: 50, ...pos(9) });
       const step = id < 107 ? { dX: -16 } : { dX: -2048 }; send('rel_entity_move', { entityId: 50, dY: 0, dZ: 0, ...step });
+      // Other people: one who was there all along and dies, and one who comes, walks around and leaves.
+      const uuid = n => '0000000' + n + '-0000-4000-8000-000000000000', skin = [{ name: 'textures', key: 'textures', value: 'abc', signature: 'x' }];
+      const enter = (entityId, name, x) => {
+        const n = entityId % 10, all = { add_player: true, update_game_mode: true, update_listed: true, update_latency: true, update_display_name: true, update_list_order: true, update_hat: true };
+        if (id >= 761) send('player_info', { action: all, data: [{ uuid: uuid(n), player: { name, properties: skin }, gamemode: 0, listed: 1, latency: 30, displayName: text('[VIP] ' + name), listPriority: 1, showHat: true }] });
+        else send('player_info', { action: 'add_player', data: [{ uuid: uuid(n), name, properties: skin, gamemode: 0, ping: 30, displayName: json('[VIP] ' + name) }] });
+        if (id < 764) send('named_entity_spawn', { entityId, playerUUID: uuid(n), ...pos(x) }); else send('spawn_entity', { entityId, objectUUID: uuid(n), type: human, ...pos(x) });
+      };
+      enter(61, 'Ahmet', 30.5); send('entity_status', { entityId: 61, entityStatus: 3 });
+      if (!HOLD) return;
+      const later = (ms, f) => setTimeout(() => state === 'play' && !sock.destroyed && f(), ms);
+      later(9000, () => enter(62, 'Mehmet', 30.5)); later(16000, () => send('entity_teleport', { entityId: 62, ...pos(18.5) }));
+      later(20000, () => send(id >= 755 && !new Proto(p, state, 'toClient').has('entity_destroy') ? 'destroy_entity' : 'entity_destroy', { entityId: 62, entityIds: [62] }));
     };
     const beats = setInterval(() => state === 'play' && !sock.destroyed && send('keep_alive', { keepAliveId: 79 }), 5000); sock.on('close', () => clearInterval(beats));
     sock.on('error', () => { }).on('data', d => {
@@ -226,7 +242,10 @@ async function check(version, port) {
 
   need('clicks on the floor', on.length >= 2 && on.every(v => v.direction === 1 && (id < 107 ? v.cursorY === 16 : id < 315 ? v.cursorY === 16 : v.cursorY === 1)));
   need('close', names.includes('close_window')); need('select', val('held_item_slot').some(v => v.slotId === 3)); need('items shown', /\[36\] 5x/.test(out) && (id < 766 || out.includes('5x Elmasim')));
-  if (id >= 768) need('input', val('player_input').length === 2 && names.filter(n => n === 'tick_end').length > 60);
+  if (id >= 768) need('input', (HOLD ? val('player_input').length >= 2 : val('player_input').length === 2) && names.filter(n => n === 'tick_end').length > 60);
+  const seen = (name, what) => new RegExp(`Note\\(Note \\{ name: "${name}".*what: ${what}`).test(out);
+  need('player noted', seen('Ahmet', 'Here') && seen('Ahmet', 'Died') && seen('Ahmet', 'Left .*by_us: true')); need('own death', seen('', 'OwnDeath\\("Test_Oyuncu dustu"'));
+  if (HOLD) need('visit', seen('Mehmet', 'Came \\{ loud: true') && seen('Mehmet', 'Moved') && seen('Mehmet', 'Left .*by_us: false'));
   need('target shown', out.includes('Zombie')); need('map read', !out.includes('kör=true'));
   need('shown chat', out.includes('CHAT sohbet')); need('shown title', out.includes('OVERLAY baslik')); need('kick reason', out.includes('bitti'));
   if (id >= 759) { need('player chat', /CHAT <Ali> imzali/.test(out)); need('disguised chat', /CHAT <Veli> gizli/.test(out)) }

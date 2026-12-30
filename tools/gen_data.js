@@ -25,6 +25,7 @@ const PLAY_IN = [
   ['spawn', 'spawn_entity', 'add_entity'], ['spawn_living', 'spawn_entity_living', ''], ['spawn_player', 'named_entity_spawn', ''], ['entity_move', 'rel_entity_move', 'move_entity_pos'], ['entity_move_look', 'entity_move_look', 'move_entity_pos_rot'], ['entity_teleport', 'entity_teleport', 'teleport_entity'],
   ['entity_sync', 'sync_entity_position', 'entity_position_sync'], ['remove_entities', 'entity_destroy|destroy_entity', 'remove_entities'], ['attributes', 'entity_update_attributes|update_attributes', 'update_attributes'], ['effect', 'entity_effect', 'update_mob_effect'], ['effect_end', 'remove_entity_effect', 'remove_mob_effect'],
   ['passengers', 'set_passengers', 'set_passengers'], ['attach', 'attach_entity', '', 0, 47],
+  ['player_info', 'player_info', 'player_info_update'], ['player_remove', 'player_remove', 'player_info_remove'], ['entity_event', 'entity_status', 'entity_event'], ['death', 'combat_event|death_combat_event', 'player_combat_kill'],
 ];
 const PLAY_OUT = [
   ['teleport_confirm', 'teleport_confirm', 'accept_teleportation'], ['chat', 'chat|chat_message', 'chat'], ['chat_command', 'chat_command', 'chat_command'], ['chat_session', 'chat_session_update', 'chat_session_update'], ['chat_ack', 'message_acknowledgement', 'chat_ack'], ['client_command', 'client_command', 'client_command'],

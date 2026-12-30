@@ -6,6 +6,7 @@ pub mod game;
 pub mod items;
 pub mod map;
 pub mod nbt;
+pub mod people;
 pub mod physics;
 pub mod session;
 pub mod sign;

@@ -22,6 +22,7 @@ Dünyayı çizmez ve ekran kartını kullanmaz. Çevredeki bloklardan yalnızca 
 - Otomatik komutlar: "30 saniyede bir vur" ya da "5 dakikada bir /sat yaz" gibi
 - Sol ya da sağ tıka basılı tutma: blok kırar, yemek yer, olta atar, blok koyar
 - Envanterde eşyaların oyundaki resimleri
+- Log: yanına kim geldi, nerelere gitti, kim öldü, hepsi saatiyle
 - Uygulamanın içinden güncelleme
 - İsteğe bağlı hareketsiz kalma koruması
 - Sistem tepsisinde çalışma
@@ -46,6 +47,24 @@ Aynı sunucuya giren hesaplar 5 saniye arayla bağlanır, çünkü sunucular ayn
 
 Eşya resimleri bilgisayarında kurulu Minecraft'tan okunur (resmi başlatıcı, ParrotModL, Modrinth, Prism ya da CurseForge). Kurulu oyun yoksa eşyaların adı görünür.
 
+## Log
+
+Uygulama sunucudayken olanları her hesap için günlük bir metin dosyasına yazar. Sağ üstteki **Loglar** düğmesi klasörü açar (`%APPDATA%\YukasuAFK\loglar`). Uygulama eski logları hiç silmez, istemediğini elle silebilirsin.
+
+```
+14:02:31  GİRDİN  play.ornek.com
+14:05:10  GELDİ   Mert, 23 blok uzakta (x 120 y 64 z -340)
+14:05:16  GEZDİ   Mert, 11 blok uzakta (x 131 y 64 z -333)
+14:05:40  ÖLDÜ    Mert, 4 blok uzakta (x 137 y 64 z -328)
+14:05:41  GİTTİ   Mert, 31 sn kaldı, en yakın 4 blok, son yeri x 137 y 64 z -328
+```
+
+- Sen ölünce yerin, saati ve sunucunun yazdığı sebep de kaydedilir.
+- Yalnızca sunucunun sana gösterdiği oyuncular yazılır. Uygulama en kısa görüş mesafesini istediği için bu çoğu yerde 30-50 blok demektir; görünmez (vanish) yetkililer görünmez kalır.
+- Gezen bir oyuncu en az 8 blok ilerleyince ve en sık 5 saniyede bir yazılır. Kalabalıkta bu aralık uzar.
+- Tenha yerde yanına biri gelince sohbette de bir satır görürsün.
+- Sohbet ve komutlar loga yazılmaz, çünkü içlerinde `/login` parolan olabilir.
+
 ## Kullanım
 
 1. [Releases](../../releases) sayfasından `yukasu-afk.exe` dosyasını indir ve çalıştır. Kurulum gerekmez.
@@ -62,6 +81,7 @@ Hareketsiz kalma korumasını ve otomatik komutları yalnızca buna izin veren s
 
 - Parolanı uygulamaya yazmazsın. Giriş, microsoft.com üzerinde bir kodla yapılır.
 - Oturum anahtarları, giriş komutları ve otomatik komutlar `%APPDATA%\YukasuAFK\config.json` içinde, Windows'un kullanıcı hesabına bağlı şifrelemesiyle (DPAPI) saklanır.
+- Loglar yalnızca bilgisayarında durur, hiçbir yere gönderilmez.
 - Uygulama yalnızca Microsoft/Xbox/Mojang giriş servislerine, yazdığın sunucuya ve yeni sürüm için GitHub'a bağlanır.
 
 ## Bilinen sınırlar
@@ -93,7 +113,7 @@ cargo build --example headless
 node tools/mock_server.js
 ```
 
-`tools/mock_server.js`, istemciyi 1.8 - 26.1 arasındaki 29 protokolde taklit bir sunucuya bağlar; sohbeti, haritayı, savrulmayı, yürümeyi, vurmayı, basılı tutmayı ve eşya atmayı dener. `tools/GameCheck.java` ile `examples/game_check.rs` ise karakterin hareketini 26.2 ve 26.3'ün kendi motoruyla karşılaştırır. Paket tanımlarını [minecraft-data](https://github.com/PrismarineJS/minecraft-data)'dan okur.
+`tools/mock_server.js`, istemciyi 1.8 - 26.1 arasındaki 29 protokolde taklit bir sunucuya bağlar; sohbeti, haritayı, savrulmayı, yürümeyi, vurmayı, basılı tutmayı, eşya atmayı ve oyuncu takibini dener. `tools/GameCheck.java` ile `examples/game_check.rs` ise karakterin hareketini 26.2 ve 26.3'ün kendi motoruyla karşılaştırır. Paket tanımlarını [minecraft-data](https://github.com/PrismarineJS/minecraft-data)'dan okur.
 
 ## Lisans
 

@@ -2,7 +2,9 @@
 
 use std::io;
 use std::net::TcpStream;
+use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::AsRawSocket;
+use std::path::Path;
 use std::ptr;
 use std::time::Duration;
 use windows_sys::Win32::Foundation::{GlobalFree, LocalFree, SYSTEMTIME};
@@ -52,11 +54,24 @@ pub fn open_url(url: &str) {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return;
     }
-    let (verb, url) = (wide("open"), wide(url));
+    shell("open", wide(url));
+}
+
+/// Shows a folder in Explorer.
+pub fn open_folder(folder: &Path) -> bool {
+    // Unlike "open", this verb never runs anything.
+    shell("explore", folder.as_os_str().encode_wide().chain([0]).collect())
+}
+
+/// `target` ends with a zero.
+fn shell(verb: &str, target: Vec<u16>) -> bool {
+    let verb = wide(verb);
     // SAFETY: both strings are NUL-terminated and live until the call returns.
-    unsafe {
-        ShellExecuteW(ptr::null_mut(), verb.as_ptr(), url.as_ptr(), ptr::null(), ptr::null(), SW_SHOWNORMAL);
-    }
+    let result = unsafe {
+        ShellExecuteW(ptr::null_mut(), verb.as_ptr(), target.as_ptr(), ptr::null(), ptr::null(), SW_SHOWNORMAL)
+    };
+    // Up to 32 are error codes.
+    result as usize > 32
 }
 
 pub fn set_clipboard(text: &str) -> bool {
@@ -109,12 +124,26 @@ pub fn trim_memory() {
     }
 }
 
-/// Wall clock as `HH:MM`.
-pub fn local_time() -> String {
+fn now() -> SYSTEMTIME {
     let mut t = SYSTEMTIME::default();
     // SAFETY: Windows fills the struct we own.
     unsafe { GetLocalTime(&mut t) };
+    t
+}
+
+/// Wall clock as `HH:MM`.
+pub fn local_time() -> String {
+    let t = now();
     format!("{:02}:{:02}", t.wHour, t.wMinute)
+}
+
+/// `YYYY-MM-DD` and `HH:MM:SS`.
+pub fn local_date_time() -> (String, String) {
+    let t = now();
+    (
+        format!("{:04}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay),
+        format!("{:02}:{:02}:{:02}", t.wHour, t.wMinute, t.wSecond),
+    )
 }
 
 /// Waits until a socket has something to read (data, an error or the end of the connection).

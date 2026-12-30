@@ -115,9 +115,14 @@ pub struct Config {
 
 const MAX_RECENT: usize = 5;
 
+/// Where the program keeps its files.
+pub fn folder() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("APPDATA")?).join("YukasuAFK"))
+}
+
 impl Config {
     fn path() -> Option<PathBuf> {
-        Some(PathBuf::from(std::env::var_os("APPDATA")?).join("YukasuAFK").join("config.json"))
+        Some(folder()?.join("config.json"))
     }
 
     pub fn load() -> Self {
